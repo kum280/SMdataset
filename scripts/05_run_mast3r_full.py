@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Run full single-run (no submap splitting) MASt3R-SLAM baselines on 1116, 계단, 루프."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+import numpy as np
+import torch
+import torch.multiprocessing as mp
+import yaml
+
+MAST3R_ROOT = Path("/home/jiji/MASt3R-SLAM")
+os.chdir(MAST3R_ROOT)
+sys.path.insert(0, str(MAST3R_ROOT))
+
+import lietorch
+from mast3r_slam.config import load_config, config
+from mast3r_slam.dataloader import Intrinsics, load_dataset
+from mast3r_slam.frame import Mode, SharedKeyframes, create_frame
+from mast3r_slam.geometry import constrain_points_to_ray
+from mast3r_slam.global_opt import FactorGraph
+from mast3r_slam.lietorch_utils import as_SE3
+from mast3r_slam.mast3r_utils import load_mast3r, load_retriever, mast3r_inference_mono
+from mast3r_slam.tracker import FrameTracker
+
+WORK_ROOT = Path("/home/jiji/Desktop/SMdataset/data_2611/map_test_work")
+SM_ROOT = Path("/home/jiji/Desktop/SMdataset/data_2611")
+CALIB_YAML = Path("/home/jiji/.gemini/antigravity/brain/8b8e7548-bcfd-4009-af34-30c5e0d7e6f6/scratch/smhandheld_mast3r_calib.yaml")
+CONF_THRESH = 1.5
+
+
+def pack_rgb(rgb_u8: np.ndarray) -> np.ndarray:
+    c = rgb_u8.astype(np.uint32)
+    return ((c[:, 0] << 16) | (c[:, 1] << 8) | c[:, 2]).view(np.float32)
+
+
+def write_binary_pcd(path: Path, xyz: np.ndarray, rgb_u8: np.ndarray):
+    n = len(xyz)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = (
+        "# .PCD v0.7 - Point Cloud Data file format\n"
+        "VERSION 0.7\n"
+        "FIELDS x y z rgb\n"
+        "SIZE 4 4 4 4\n"
+        "TYPE F F F F\n"
+        "COUNT 1 1 1 1\n"
+        f"WIDTH {n}\n"
+        "HEIGHT 1\n"
+        "VIEWPOINT 0 0 0 1 0 0 0\n"
+        f"POINTS {n}\n"
+        "DATA binary\n"
+    ).encode("ascii")
+    arr = np.empty(n, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("rgb", "<f4")])
+    if n > 0:
+        arr["x"], arr["y"], arr["z"] = xyz[:, 0].astype("<f4"), xyz[:, 1].astype("<f4"), xyz[:, 2].astype("<f4")
+        arr["rgb"] = pack_rgb(rgb_u8)
+    with path.open("wb") as f:
+        f.write(header)
+        if n > 0:
+            arr.tofile(f)
+
+
+def reset_retriever(retriever):
+    retriever.ivf_builder = retriever.asmk.create_ivf_builder()
+    retriever.kf_counter = 0
+    retriever.kf_ids = []
+
+
+def load_full_timestamps(tag: str, img_dir: Path):
+    imgs = sorted(img_dir.glob("*.png"), key=lambda p: int(p.stem.split("_")[0]))
+    ts_csv = img_dir / "timestamps.csv"
+    if ts_csv.exists():
+        arr = np.loadtxt(ts_csv, delimiter=",", skiprows=1)
+        return arr[:, 2] / 1e9
+    return np.array([int(p.stem.split("_")[1]) / 1e9 for p in imgs], dtype=np.float64)
+
+
+def run_full_sequence(model, retriever, manager, intrinsics_dict, name: str, tag: str, img_dir: Path, out_dir: Path, device: str):
+    out_pcd = out_dir / "raw_filtered.pcd"
+    out_traj = out_dir / "traj_epoch.txt"
+    if out_pcd.exists() and out_pcd.stat().st_size > 10000 and out_traj.exists():
+        print(f"[SKIP] MASt3R FULL {name} already done", flush=True)
+        return
+
+    t_start = time.time()
+    dataset = load_dataset(str(img_dir))
+    subsample = 2
+    dataset.subsample(subsample)
+    h, w = dataset.get_img_shape()[0]
+
+    config["use_calib"] = True
+    dataset.use_calibration = True
+    dataset.camera_intrinsics = Intrinsics.from_calib(
+        dataset.img_size,
+        intrinsics_dict["width"],
+        intrinsics_dict["height"],
+        intrinsics_dict["calibration"],
+    )
+    K = torch.from_numpy(dataset.camera_intrinsics.K_frame).to(device, dtype=torch.float32)
+
+    full_epochs = load_full_timestamps(tag, img_dir)[::subsample]
+    assert len(full_epochs) == len(dataset), f"{len(full_epochs)} != {len(dataset)}"
+
+    # Buffer large enough for full 228s sequence (~250 kfs)
+    keyframes = SharedKeyframes(manager, h, w, buffer=512, device=device)
+    keyframes.set_intrinsics(K)
+    reset_retriever(retriever)
+    factor_graph = FactorGraph(model, keyframes, K, device)
+    tracker = FrameTracker(model, keyframes, device)
+
+    last_T_WC = lietorch.Sim3.Identity(1, device=device)
+    mode = Mode.INIT
+    print(f"\n=== MASt3R FULL: {name} ({tag}), {len(dataset)} frames (subsample=2) ===", flush=True)
+    for i in range(len(dataset)):
+        _, img = dataset[i]
+        T_WC = lietorch.Sim3.Identity(1, device=device) if i == 0 else last_T_WC
+        frame = create_frame(i, img, T_WC, img_size=dataset.img_size, device=device)
+        if mode == Mode.INIT:
+            X_init, C_init = mast3r_inference_mono(model, frame)
+            frame.update_pointmap(X_init, C_init)
+            keyframes.append(frame)
+            retriever.update(frame, add_after_query=True, k=config["retrieval"]["k"], min_thresh=config["retrieval"]["min_thresh"])
+            mode = Mode.TRACKING
+            last_T_WC = frame.T_WC
+        else:
+            add_new_kf, match_info, try_reloc = tracker.track(frame)
+            if try_reloc:
+                # Skip single bad frame instead of stalling forever on a full-sequence turn
+                continue
+            last_T_WC = frame.T_WC
+            if add_new_kf and len(keyframes) < 500:
+                keyframes.append(frame)
+                idx = len(keyframes) - 1
+                kf_idx = [idx - 1] if idx > 0 else []
+                ret_inds = retriever.update(frame, add_after_query=True, k=config["retrieval"]["k"], min_thresh=config["retrieval"]["min_thresh"])
+                kf_idx = list(set(kf_idx + list(ret_inds)) - {idx})
+                if kf_idx:
+                    factor_graph.add_factors(kf_idx, [idx] * len(kf_idx), config["local_opt"]["min_match_frac"])
+                factor_graph.solve_GN_calib()
+                last_T_WC = keyframes[idx].T_WC
+
+        if (i + 1) % 100 == 0 or i + 1 == len(dataset):
+            fps = (i + 1) / max(1e-6, time.time() - t_start)
+            print(f"  frame {i+1}/{len(dataset)}, kfs={len(keyframes)}, fps={fps:.1f}", flush=True)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    kf_rows, pts_list, rgb_list = [], [], []
+    for k in range(len(keyframes)):
+        kf = keyframes[k]
+        ep = full_epochs[kf.frame_id]
+        T_se3 = as_SE3(kf.T_WC).data.cpu().numpy().reshape(-1)
+        kf_rows.append(np.concatenate([[ep], T_se3]))
+        X_c = constrain_points_to_ray(kf.img_shape.flatten()[:2], kf.X_canon[None], kf.K).squeeze(0)
+        pW = kf.T_WC.act(X_c).cpu().numpy().reshape(-1, 3)
+        col = (kf.uimg.cpu().numpy() * 255).clip(0, 255).astype(np.uint8).reshape(-1, 3)
+        valid = kf.get_average_conf().cpu().numpy().astype(np.float32).reshape(-1) > CONF_THRESH
+        if valid.any():
+            pts_list.append(pW[valid])
+            rgb_list.append(col[valid])
+
+    kf_arr = np.array(kf_rows, dtype=np.float64)
+    np.savetxt(out_traj, kf_arr, fmt="%.9f")
+    pts_all = np.concatenate(pts_list, axis=0)
+    rgb_all = np.concatenate(rgb_list, axis=0)
+    write_binary_pcd(out_pcd, pts_all, rgb_all)
+    print(f"[SAVED FULL] {name}: kfs={len(kf_arr)}, pts={len(pts_all)}, time={time.time()-t_start:.1f}s", flush=True)
+
+    del factor_graph, tracker, keyframes
+    torch.cuda.empty_cache()
+
+
+def main():
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.set_grad_enabled(False)
+    device = "cuda:0"
+    load_config("config/eval_calib.yaml")
+    config["tracking"]["min_match_frac"] = 0.03
+    intrinsics_dict = yaml.safe_load(CALIB_YAML.read_text())
+
+    print("Loading MASt3R + Retriever...", flush=True)
+    t0 = time.time()
+    model = load_mast3r(device=device)
+    retriever = load_retriever(model, device=device)
+    print(f"Loaded in {time.time()-t0:.1f}s", flush=True)
+
+    manager = mp.Manager()
+    master = json.loads((WORK_ROOT / "master_plan.json").read_text())
+    for name, plan in master.items():
+        tag = plan["tag"]
+        run_full_sequence(
+            model, retriever, manager, intrinsics_dict,
+            name, tag, Path(plan["image_dir"]), WORK_ROOT / tag / "mast3r_full", device
+        )
+
+
+if __name__ == "__main__":
+    main()
