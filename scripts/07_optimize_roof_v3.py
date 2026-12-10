@@ -339,7 +339,9 @@ def main():
         merged_xyz, merged_rgb, sub_trajs, sub_ates = [], [], [], []
         for k, sm in enumerate(submaps):
             sid = sm["id"]
-            d = WORK_ROOT / tag / work_sub / sid
+            # Use turn-clean MASt3R submaps for sub02/sub03 so 180-deg turn drift never creates double walls!
+            src_sid = fast_dirs[k] if (slam_key == "mast3r" and (WORK_ROOT / tag / work_sub / fast_dirs[k] / "raw_filtered.pcd").exists()) else sid
+            d = WORK_ROOT / tag / work_sub / src_sid
             arr = np.loadtxt(d / "traj_epoch.txt")
             tv, pv = arr[:, 0], arr[:, 1:4]
             rv = Rotation.from_quat(arr[:, 4:8]).as_matrix()
