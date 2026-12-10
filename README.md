@@ -42,7 +42,24 @@
 | | **DROID** | ATE / 3D 중앙 / P90 / `<15cm` | `1.48 m` / `1.22 m` / `7.25 m` / `9.6%` | **`3.7 cm` / `2.1 cm` / `7.6 cm` / `96.8%`** | ATE **40배**, P90 **95배 감소** |
 | | **MASt3R** | 완주율 / ATE / 3D 중앙 / `<15cm` | 12GB VRAM OOM (완주 불가) | **100% / `9.5 cm` / `2.1 cm` / `97.7%`** | OOM·턴 이중벽 완전 해결 |
 
+| **`르상1 (renaissance1)`**<br>(210m 2층 대형 홀·3루프) | **DROID** | ATE / 3D 중앙 / P90 / `<15cm` | `1.42 m` / `25.4 cm` / `1.09 m` / `33.6%` | **`9.0 cm` / `3.3 cm` / `21.1 cm` / `86.4%`** | **2.55× 스케일 드리프트 제거** (ATE 16배↓) |
+| | **MASt3R** | 완주율 / ATE / 3D 중앙 / `<15cm` | 12GB VRAM OOM (1,957f 불가) | **100% / `18.7 cm` / `5.0 cm` / `79.1%`** | 2개 층·210m 전 구간 완주 |
+
+### 범용 GT-Free 벤치마크 (`1116` · `루프` · `르상1` 통합)
+
+| 맵 | DROID MME (Before→After) | DROID 벽 두께 (Before→After) | 3종 합의도 `FAST↔DROID` (Before→After) | 3종 합의도 `DROID↔MASt3R` (Before→After) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`1116`** (57m 복도) | `-5.15 → -5.33` | `2.95 → 2.73 cm` | `8.60 → 2.57 cm` (`89.1%`) | `4.66 → 2.31 cm` (`96.2%`) |
+| **`루프`** (115m 왕복) | `-5.14 → -5.31` | `3.18 → 3.00 cm` | `204.2 → 2.44 cm` (`88.6%`) | `374.9 → 2.26 cm` (`96.2%`) |
+| **`르상1`** (210m 2층 홀) | `-4.80 → -5.05` | `3.19 → 3.08 cm` | `24.64 → 4.28 cm` (`78.2%`) | `OOM → 4.15 cm` (`81.2%`) |
+
 ### 시각적 검증 결과
+
+#### 범용 GT-Free 메트릭 3개 환경 통합 비교
+![GT-Free Benchmark](results/gt_free_benchmark_summary.png)
+
+#### `르상1` (210m 2층 대형 홀) Before vs V4 After
+![Renaissance1 Comparison](results/renaissance1/before_vs_after_comparison.png)
 
 #### `루프` V3 단면 검증 (XY / XZ / YZ X=15m, 30m, 45m)
 ![Roof V3 Cross Section](results/loop/roof_v3_cross_section_check.png)

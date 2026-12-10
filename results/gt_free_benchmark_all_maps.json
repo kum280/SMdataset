@@ -1,0 +1,278 @@
+{
+  "1116": {
+    "map_kr": "1116",
+    "map_en": "1116",
+    "num_submaps": 4,
+    "algorithms": {
+      "FASTLIVO2": {
+        "before": {
+          "mme": -5.52830262244578,
+          "mme_median": -5.532966367695505,
+          "thickness_med_cm": 2.3573776505909976,
+          "thickness_p90_cm": 3.5238345644278475,
+          "samples_used": 11959
+        },
+        "after": {
+          "mme": -5.539125778482863,
+          "mme_median": -5.54002360864313,
+          "thickness_med_cm": 2.3640469047255146,
+          "thickness_p90_cm": 3.4877347150164133,
+          "samples_used": 11963
+        },
+        "submap_overlap_med_cm": 1.7075247624482948
+      },
+      "DROID": {
+        "before": {
+          "mme": -5.150691382728836,
+          "mme_median": -5.292802980895496,
+          "thickness_med_cm": 2.947235443373613,
+          "thickness_p90_cm": 4.05747938791115,
+          "samples_used": 11878
+        },
+        "after": {
+          "mme": -5.330844302277399,
+          "mme_median": -5.417104202812508,
+          "thickness_med_cm": 2.7304334884876105,
+          "thickness_p90_cm": 3.653846519615738,
+          "samples_used": 11911
+        },
+        "submap_overlap_med_cm": 3.2538225866990604
+      },
+      "MASt3R": {
+        "before": {
+          "mme": -5.584846765497936,
+          "mme_median": -5.5394305712994765,
+          "thickness_med_cm": 2.169593693514695,
+          "thickness_p90_cm": 3.3319647752478456,
+          "samples_used": 11997
+        },
+        "after": {
+          "mme": -5.499429230342743,
+          "mme_median": -5.478049296527891,
+          "thickness_med_cm": 2.6769368758906404,
+          "thickness_p90_cm": 3.5683971136076362,
+          "samples_used": 11997
+        },
+        "submap_overlap_med_cm": 4.528700382905868
+      }
+    },
+    "tri_slam_consensus": {
+      "FAST_vs_DROID": {
+        "before": {
+          "median_cm": 8.598567603533885,
+          "p90_cm": 23.69051326164565,
+          "frac_15cm": 74.01964667670126
+        },
+        "after": {
+          "median_cm": 2.574206930913822,
+          "p90_cm": 16.78561137294101,
+          "frac_15cm": 89.05685965577072
+        }
+      },
+      "FAST_vs_MASt3R": {
+        "before": {
+          "median_cm": 9.488587292506633,
+          "p90_cm": 29.286040409239828,
+          "frac_15cm": 73.16165554917757
+        },
+        "after": {
+          "median_cm": 2.146456894469223,
+          "p90_cm": 12.48777178849325,
+          "frac_15cm": 91.0597998729352
+        }
+      },
+      "DROID_vs_MASt3R": {
+        "before": {
+          "median_cm": 4.658477434584434,
+          "p90_cm": 18.636496861609913,
+          "frac_15cm": 86.32293614090327
+        },
+        "after": {
+          "median_cm": 2.306633216037823,
+          "p90_cm": 8.339210067283425,
+          "frac_15cm": 96.23083179590947
+        }
+      }
+    }
+  },
+  "loop": {
+    "map_kr": "루프",
+    "map_en": "loop",
+    "num_submaps": 6,
+    "algorithms": {
+      "FASTLIVO2": {
+        "before": {
+          "mme": -5.524344224650248,
+          "mme_median": -5.533347298354444,
+          "thickness_med_cm": 2.4369384823454565,
+          "thickness_p90_cm": 3.524980567617855,
+          "samples_used": 11959
+        },
+        "after": {
+          "mme": -5.473928624927567,
+          "mme_median": -5.485949451212814,
+          "thickness_med_cm": 2.789829104409351,
+          "thickness_p90_cm": 3.6367466722096,
+          "samples_used": 11964
+        },
+        "submap_overlap_med_cm": 2.194939611054723
+      },
+      "DROID": {
+        "before": {
+          "mme": -5.135606614296295,
+          "mme_median": -5.294971360699977,
+          "thickness_med_cm": 3.1772867958455295,
+          "thickness_p90_cm": 4.151116936511905,
+          "samples_used": 11867
+        },
+        "after": {
+          "mme": -5.3051023353606865,
+          "mme_median": -5.389788116096623,
+          "thickness_med_cm": 2.9998702952830634,
+          "thickness_p90_cm": 3.761508573057268,
+          "samples_used": 11922
+        },
+        "submap_overlap_med_cm": 3.3580367737870134
+      },
+      "MASt3R": {
+        "before": {
+          "mme": -5.635495026565625,
+          "mme_median": -5.5557566311615245,
+          "thickness_med_cm": 2.166910273943304,
+          "thickness_p90_cm": 3.3519214925253267,
+          "samples_used": 11998
+        },
+        "after": {
+          "mme": -5.439316770996163,
+          "mme_median": -5.433998796799502,
+          "thickness_med_cm": 2.9769549120483587,
+          "thickness_p90_cm": 3.6418583663925213,
+          "samples_used": 11994
+        },
+        "submap_overlap_med_cm": 4.850052948657052
+      }
+    },
+    "tri_slam_consensus": {
+      "FAST_vs_DROID": {
+        "before": {
+          "median_cm": 204.1680756237037,
+          "p90_cm": 912.4152842121148,
+          "frac_15cm": 6.2386673839839
+        },
+        "after": {
+          "median_cm": 2.4430769682796516,
+          "p90_cm": 17.880423922966706,
+          "frac_15cm": 88.57705857765569
+        }
+      },
+      "FAST_vs_MASt3R": {
+        "before": {
+          "median_cm": 6.214749318005622,
+          "p90_cm": 1008.7021250200432,
+          "frac_15cm": 67.68852003335584
+        },
+        "after": {
+          "median_cm": 2.17756567205089,
+          "p90_cm": 16.29493242910145,
+          "frac_15cm": 89.61372877302081
+        }
+      },
+      "DROID_vs_MASt3R": {
+        "before": {
+          "median_cm": 374.90154017840064,
+          "p90_cm": 825.3871881020901,
+          "frac_15cm": 5.3523021824729415
+        },
+        "after": {
+          "median_cm": 2.2616918840594056,
+          "p90_cm": 8.429279214570077,
+          "frac_15cm": 96.20175212062219
+        }
+      }
+    }
+  },
+  "renaissance1": {
+    "map_kr": "르상1",
+    "map_en": "renaissance1",
+    "num_submaps": 9,
+    "algorithms": {
+      "FASTLIVO2": {
+        "before": {
+          "mme": -5.464065797267222,
+          "mme_median": -5.4891988671262055,
+          "thickness_med_cm": 2.222936957768508,
+          "thickness_p90_cm": 3.5314467041410884,
+          "samples_used": 11934
+        },
+        "after": {
+          "mme": -5.464065797267222,
+          "mme_median": -5.4891988671262055,
+          "thickness_med_cm": 2.222936957768508,
+          "thickness_p90_cm": 3.5314467041410884,
+          "samples_used": 11934
+        },
+        "submap_overlap_med_cm": 0.0
+      },
+      "DROID": {
+        "before": {
+          "mme": -4.799721421162632,
+          "mme_median": -5.04008044253035,
+          "thickness_med_cm": 3.1909541693078762,
+          "thickness_p90_cm": 5.012595670222194,
+          "samples_used": 11553
+        },
+        "after": {
+          "mme": -5.05479667062104,
+          "mme_median": -5.244491921181298,
+          "thickness_med_cm": 3.077679499079388,
+          "thickness_p90_cm": 4.2702244072194375,
+          "samples_used": 11750
+        },
+        "submap_overlap_med_cm": 6.1255580919748915
+      },
+      "MASt3R": {
+        "before": {
+          "note": "OOM / Not runnable as single full sequence"
+        },
+        "after": {
+          "mme": -5.21902791781291,
+          "mme_median": -5.256230197164375,
+          "thickness_med_cm": 3.194027128847824,
+          "thickness_p90_cm": 4.134123211930161,
+          "samples_used": 11986
+        },
+        "submap_overlap_med_cm": 7.257038694024838
+      }
+    },
+    "tri_slam_consensus": {
+      "FAST_vs_DROID": {
+        "before": {
+          "median_cm": 24.642044807334283,
+          "p90_cm": 95.96325020537864,
+          "frac_15cm": 33.557435263136895
+        },
+        "after": {
+          "median_cm": 4.28452222602939,
+          "p90_cm": 37.5707355421425,
+          "frac_15cm": 78.1597714696658
+        }
+      },
+      "FAST_vs_MASt3R": {
+        "before": null,
+        "after": {
+          "median_cm": 3.8271354152873047,
+          "p90_cm": 28.742918815602593,
+          "frac_15cm": 81.74785615767486
+        }
+      },
+      "DROID_vs_MASt3R": {
+        "before": null,
+        "after": {
+          "median_cm": 4.1457984075630465,
+          "p90_cm": 27.342800988006914,
+          "frac_15cm": 81.17282717282718
+        }
+      }
+    }
+  }
+}
