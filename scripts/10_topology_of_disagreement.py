@@ -161,18 +161,27 @@ def voxel_downsample(xyz: np.ndarray, voxel_size: float = 0.08) -> np.ndarray:
 # =============================================================================
 # 2. Mutual Camera-Frustum Visibility Mask (Eliminates Coverage False Positives!)
 # =============================================================================
+# Body-to-OpenCV-Pinhole rotation for ROS LiDAR/IMU frames (+X forward, +Y left, +Z up)
+# Maps pinhole (+X right, +Y down, +Z forward) into ROS body (+X forward, +Y left, +Z up):
+R_ROS_BODY_TO_PINHOLE = np.array([[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], dtype=np.float64)
+
+
 def mutual_frustum_mask(pts: np.ndarray, cam_pos: np.ndarray, cam_rot: np.ndarray,
                         fov_h_deg: float = 80.0, fov_v_deg: float = 65.0,
                         min_range: float = 0.5, max_range: float = 12.0,
-                        max_poses: int = 80) -> np.ndarray:
+                        max_poses: int = 80, pose_convention: str = "pinhole") -> np.ndarray:
     """Return boolean mask of points visible inside at least one camera frustum of the given trajectory.
-    Camera convention: +Z forward, +X right, +Y down (standard pinhole CV convention).
+    pose_convention:
+      - 'pinhole'  : +Z forward, +X right, +Y down (standard OpenCV camera: DROID, MASt3R)
+      - 'ros_body' : +X forward, +Y left, +Z up (ROS LiDAR/IMU body: FAST-LIVO2, LIO)
     """
     if len(pts) == 0 or len(cam_pos) == 0:
         return np.zeros(len(pts), dtype=bool)
     step = max(1, len(cam_pos) // max_poses)
     pos_sub = cam_pos[::step]
     rot_sub = cam_rot[::step]
+    if pose_convention == "ros_body":
+        rot_sub = np.einsum("nij,jk->nik", rot_sub, R_ROS_BODY_TO_PINHOLE)
     tan_h = math.tan(math.radians(0.5 * fov_h_deg))
     tan_v = math.tan(math.radians(0.5 * fov_v_deg))
 
@@ -372,7 +381,8 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
                                       pts_b: np.ndarray, cam_pb: np.ndarray, cam_rb: np.ndarray,
                                       voxel_size: float = 0.08, tau_disagree: float = 0.14,
                                       cluster_eps: float = 0.30, fov_h_deg: float = 80.0,
-                                      fov_v_deg: float = 65.0, max_range: float = 14.0):
+                                      fov_v_deg: float = 65.0, max_range: float = 14.0,
+                                      pose_convention: str = "pinhole"):
     """Full Card B pipeline:
       1. Fixed-density voxelization (cancels union density doubling)
       2. Mutual frustum visibility mask (cancels coverage differences!)
@@ -384,8 +394,8 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
     vb = voxel_downsample(pts_b, voxel_size)
 
     # Mutual visibility: points in A that lie inside B's camera frustum, and vice versa!
-    vis_a_in_b = mutual_frustum_mask(va, cam_pb, cam_rb, fov_h_deg, fov_v_deg, max_range=max_range)
-    vis_b_in_a = mutual_frustum_mask(vb, cam_pa, cam_ra, fov_h_deg, fov_v_deg, max_range=max_range)
+    vis_a_in_b = mutual_frustum_mask(va, cam_pb, cam_rb, fov_h_deg, fov_v_deg, max_range=max_range, pose_convention=pose_convention)
+    vis_b_in_a = mutual_frustum_mask(vb, cam_pa, cam_ra, fov_h_deg, fov_v_deg, max_range=max_range, pose_convention=pose_convention)
     va_mut = va[vis_a_in_b]
     vb_mut = vb[vis_b_in_a]
 
@@ -546,6 +556,7 @@ def main():
     ap.add_argument("--pcd-b", type=Path, default=None)
     ap.add_argument("--traj-b", type=Path, default=None, help="TUM trajectory (t tx ty tz qx qy qz qw)")
     ap.add_argument("--tau", type=float, default=0.14, help="Disagreement distance threshold (m)")
+    ap.add_argument("--pose-convention", choices=["pinhole", "ros_body"], default="pinhole")
     ap.add_argument("--out-dir", type=Path, default=Path("./disagree_eval"))
     args = ap.parse_args()
 
@@ -558,6 +569,7 @@ def main():
             pa_pts, ta[:, 1:4], Rotation.from_quat(ta[:, 4:8]).as_matrix(),
             pb_pts, tb[:, 1:4], Rotation.from_quat(tb[:, 4:8]).as_matrix(),
             tau_disagree=args.tau,
+            pose_convention=args.pose_convention,
         )
         args.out_dir.mkdir(parents=True, exist_ok=True)
         (args.out_dir / "disagreement_report.json").write_text(json.dumps(res, indent=2, ensure_ascii=False) + "\n")

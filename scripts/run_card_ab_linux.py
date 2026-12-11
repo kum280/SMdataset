@@ -135,33 +135,91 @@ def discover_submaps_in_dir(slam_dir: Path):
 
 
 # =============================================================================
-# 2. Automatic RANSAC Floor Estimator for Adaptive Ground-Wheel (Card A)
+# 2. Automatic Coordinate-Frame Detection & RANSAC Floor Estimator (Card A)
 # =============================================================================
-def estimate_submap_floor_stats(pcd_pts: np.ndarray, cam_pos: np.ndarray, seed: int = 42):
-    """Estimate dominant floor plane (normal, height h_k from camera to floor, inlier ratio)
-    directly from a submap's 3D point cloud + camera positions.
+def detect_pose_convention(cam_pos: np.ndarray, cam_rot: np.ndarray, is_metric_hint: bool = False) -> str:
+    """Detect whether trajectory uses OpenCV pinhole (+Z forward, -Y up) or ROS body (+X forward, +Z up).
+    Works identically across DROID/MASt3R (+Z forward), FAST-LIVO2/LIO (+X forward), and synthetic Z-up tests!
     """
-    pts = cardB.voxel_downsample(pcd_pts, 0.08)
-    if len(pts) < 100 or len(cam_pos) < 3:
+    if cam_pos is None or cam_rot is None or len(cam_pos) < 3:
+        return "ros_body" if is_metric_hint else "pinhole"
+    dp = np.diff(cam_pos, axis=0)
+    norms = np.linalg.norm(dp, axis=1)
+    valid = norms > max(float(np.percentile(norms, 25)), 1e-4)
+    if not valid.any():
+        return "ros_body" if is_metric_hint else "pinhole"
+    dp_u = dp[valid] / norms[valid, None]
+    R_mid = cam_rot[:-1][valid]
+    # Forward-axis alignment with motion direction (take abs in case of reverse playback)
+    align_x = float(np.mean(np.abs(np.sum(R_mid[:, :, 0] * dp_u, axis=1))))
+    align_z = float(np.mean(np.abs(np.sum(R_mid[:, :, 2] * dp_u, axis=1))))
+    if align_x > align_z + 0.15:
+        return "ros_body"
+    if align_z > align_x + 0.15:
+        return "pinhole"
+    return "ros_body" if is_metric_hint else "pinhole"
+
+
+def estimate_world_up_vector(cam_rot: np.ndarray, pose_convention: str) -> np.ndarray:
+    """Return unit world UP vector from camera/body orientations:
+      - 'pinhole'  : camera -Y axis (-R[:, :, 1]) points UP
+      - 'ros_body' : body   +Z axis (+R[:, :, 2]) points UP
+    """
+    if cam_rot is None or len(cam_rot) == 0:
+        return np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    if pose_convention == "pinhole":
+        up = -np.mean(cam_rot[:, :, 1], axis=0)
+    else:
+        up = np.mean(cam_rot[:, :, 2], axis=0)
+    nrm = float(np.linalg.norm(up))
+    return (up / nrm) if nrm > 1e-6 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+
+def estimate_submap_floor_stats(pcd_pts: np.ndarray, cam_pos: np.ndarray, cam_rot: np.ndarray = None,
+                                pose_convention: str = "ros_body", seed: int = 42):
+    """Estimate dominant floor plane (normal, height h_k from camera to floor, inlier ratio)
+    directly from a submap's 3D point cloud + camera poses in ANY coordinate convention
+    (ROS Z-up for FAST-LIVO2 OR OpenCV Y-down for DROID/MASt3R!).
+    """
+    if len(pcd_pts) < 100 or len(cam_pos) < 3:
         return None
-    # Subsample for fast RANSAC
+    up_vec = estimate_world_up_vector(cam_rot, pose_convention)
+    # Adaptive voxel size so unscaled monocular submaps (e.g. DROID ~0.35x) are not over-decimated
+    u_raw = pcd_pts[::max(1, len(pcd_pts) // 20000)] @ up_vec
+    u_span_raw = max(float(np.percentile(u_raw, 95) - np.percentile(u_raw, 5)), 0.15)
+    vox = float(np.clip(0.025 * u_span_raw, 0.015, 0.08))
+    pts = cardB.voxel_downsample(pcd_pts, vox)
+    if len(pts) < 100:
+        return None
     rng = np.random.default_rng(seed)
     sub = pts[rng.choice(len(pts), min(len(pts), 15000), replace=False)]
 
-    # Candidate floor points: lowest 25% along local Z (or below camera median Z)
-    cam_z_med = float(np.median(cam_pos[:, 2]))
-    z_span = max(float(np.percentile(sub[:, 2], 95) - np.percentile(sub[:, 2], 5)), 0.3)
-    tol = max(0.04, 0.025 * z_span)
-    cand = sub[sub[:, 2] < cam_z_med]
+    # Project points & cameras onto true world UP axis (works identically for Z-up AND Y-down!)
+    u_pts = sub @ up_vec
+    u_cam = cam_pos @ up_vec
+    u_cam_med = float(np.median(u_cam))
+    u_span = max(float(np.percentile(u_pts, 95) - np.percentile(u_pts, 5)), 0.15)
+    tol = max(0.015, 0.025 * u_span)
+
+    # Keep points horizontally near the walking trajectory (prevents distant stairwell/atrium drops)
+    # and strictly below camera (0.08 * u_span works for both ~35cm robot platforms AND ~1.15m handheld rigs!)
+    sub_h = sub - np.outer(u_pts, up_vec)
+    cam_h = cam_pos - np.outer(u_cam, up_vec)
+    d_lat, _ = cardB.cKDTree(cam_h).query(sub_h, workers=-1)
+    near_traj = d_lat < 0.9 * u_span
+    cand = sub[near_traj & (u_pts < u_cam_med - 0.08 * u_span)]
     if len(cand) < 80:
-        cand = sub[sub[:, 2] < np.percentile(sub[:, 2], 35)]
+        cand = sub[u_pts < u_cam_med - 0.08 * u_span]
+    if len(cand) < 80:
+        cand = sub[u_pts < np.percentile(u_pts, 35)]
     if len(cand) < 50:
         return None
 
     best_cnt = 0
-    best_n = np.array([0.0, 0.0, 1.0])
+    best_n = up_vec.copy()
     best_d = 0.0
-    for _ in range(300):
+    cam_mean = cam_pos.mean(axis=0)
+    for _ in range(350):
         idx = rng.choice(len(cand), 3, replace=False)
         p0, p1, p2 = cand[idx]
         n = np.cross(p1 - p0, p2 - p0)
@@ -170,8 +228,11 @@ def estimate_submap_floor_stats(pcd_pts: np.ndarray, cam_pos: np.ndarray, seed: 
             continue
         n /= norm
         # Orient normal toward camera center
-        if float(np.dot(n, cam_pos.mean(axis=0) - p0)) < 0:
+        if float(np.dot(n, cam_mean - p0)) < 0:
             n = -n
+        # Reject vertical walls! Allow ramps/stairs up to ~45 deg (cos 45° ≈ 0.707)
+        if float(np.dot(n, up_vec)) < 0.70:
+            continue
         d = -float(np.dot(n, p0))
         cnt = int((np.abs(cand @ n + d) < tol).sum())
         if cnt > best_cnt:
@@ -184,17 +245,20 @@ def estimate_submap_floor_stats(pcd_pts: np.ndarray, cam_pos: np.ndarray, seed: 
     mu = inliers.mean(axis=0)
     _, _, Vt = np.linalg.svd(inliers - mu, full_matrices=False)
     n = Vt[-1]
-    if float(np.dot(n, cam_pos.mean(axis=0) - mu)) < 0:
+    if float(np.dot(n, cam_mean - mu)) < 0:
         n = -n
+    if float(np.dot(n, up_vec)) < 0.65:
+        return None
     heights = (cam_pos - mu) @ n
     h_med = float(np.median(heights))
-    if h_med <= 0.05:
+    if h_med <= 0.02:
         return None
     inlier_ratio = float(len(inliers) / max(len(cand), 1))
     return {
         "floor_height": h_med,
         "floor_normal": n.tolist(),
         "floor_inlier": inlier_ratio,
+        "up_vec": up_vec.tolist(),
     }
 
 
@@ -216,9 +280,17 @@ def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
         pts = cardB.read_pcd(e["pcd"]) if e["pcd"] is not None else None
         loaded.append({"id": e["id"], "t": t, "p": p, "R": R, "pts": pts, "is_bridge": e in bridges})
 
+    # Detect pose coordinate convention once from first valid trajectory (pinhole vs ros_body)
+    pose_conv = "ros_body" if is_metric else "pinhole"
+    for x in loaded:
+        if x["p"] is not None and x["R"] is not None and len(x["p"]) >= 3:
+            pose_conv = detect_pose_convention(x["p"], x["R"], is_metric_hint=is_metric)
+            break
+
     out = {
         "label": label,
         "slam_dir": str(slam_dir),
+        "pose_convention": pose_conv,
         "num_primary_submaps": len(primary),
         "num_bridges": len(bridges),
         "card_a_weyl_hodge": None,
@@ -228,6 +300,7 @@ def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
 
     # ---------- CARD A: Weyl-Riemann 3-Component Hodge + Adaptive Wheel ----------
     traj_nodes = [x for x in loaded if x["t"] is not None]
+    prim_floor_stats = {}
     if run_card_a and len(traj_nodes) >= 2:
         N = len(traj_nodes)
         edges, omega_list, w_list, R_list = [], [], [], []
@@ -268,29 +341,44 @@ def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
             )
             out["card_a_weyl_hodge"] = hodge
             print(
-                f"  [CARD A Hodge] V={hodge['topology']['V']}, E={hodge['topology']['E']}, F={hodge['topology']['F_triangles']}, "
+                f"  [CARD A Hodge] ({pose_conv}) V={hodge['topology']['V']}, E={hodge['topology']['E']}, F={hodge['topology']['F_triangles']}, "
                 f"beta1={hodge['topology']['beta_1_loops']} | "
                 f"K_weyl(Curl)={hodge['K_weyl_curl_pct']:.2f}%, H_weyl(Harm)={hodge['H_weyl_harm_pct']:.2f}%, "
                 f"K_riem={hodge['K_riem_curl_rms_deg']:.2f}deg"
             )
 
-        # Adaptive Ground-Wheel on primary submaps (auto-computed from submap PCDs!)
-        prim_nodes = [x for x in traj_nodes if not x["is_bridge"]]
-        if len(prim_nodes) >= 2 and all(x["pts"] is not None for x in prim_nodes):
-            fl_stats = [estimate_submap_floor_stats(x["pts"], x["p"]) for x in prim_nodes]
-            consec_ok = all(s is not None for s in fl_stats) and all((k, k + 1) in edge_info for k in range(len(prim_nodes) - 1))
-            if consec_ok:
-                consec_om = [edge_info[(k, k + 1)]["omega_ij"] for k in range(len(prim_nodes) - 1)]
+        # Adaptive Ground-Wheel on primary submaps (auto-computed from submap PCDs, handles turnaround gaps!)
+        prim_indices = [idx for idx, x in enumerate(traj_nodes) if not x["is_bridge"]]
+        if len(prim_indices) >= 2 and all(traj_nodes[idx]["pts"] is not None for idx in prim_indices):
+            fl_stats = []
+            for idx in prim_indices:
+                x = traj_nodes[idx]
+                st = estimate_submap_floor_stats(x["pts"], x["p"], x["R"], pose_convention=pose_conv)
+                fl_stats.append(st)
+                prim_floor_stats[x["id"]] = st
+            consec_om, consec_R = [], []
+            for k in range(len(prim_indices) - 1):
+                i0, i1 = prim_indices[k], prim_indices[k + 1]
+                if (i0, i1) in edge_info:
+                    consec_om.append(edge_info[(i0, i1)]["omega_ij"])
+                    consec_R.append(edge_info[(i0, i1)]["R_ij"])
+                else:
+                    consec_om.append(None)
+                    consec_R.append(None)
+            if any(om is not None for om in consec_om):
                 wheel = cardA.adaptive_ground_wheel_beta(
                     consec_om,
-                    [s["floor_height"] for s in fl_stats],
-                    [s["floor_normal"] for s in fl_stats],
-                    [s["floor_inlier"] for s in fl_stats],
+                    [s["floor_height"] if s else None for s in fl_stats],
+                    [s["floor_normal"] if s else None for s in fl_stats],
+                    [s["floor_inlier"] if s else None for s in fl_stats],
+                    R_edges_consec=consec_R,
                 )
+                wheel["floor_heights"] = [round(s["floor_height"], 3) if s else None for s in fl_stats]
                 out["card_a_adaptive_wheel"] = wheel
                 print(
                     f"  [CARD A Wheel] active={wheel['active_edges']}/{wheel['total_edges']}, "
-                    f"beta_hat={wheel['beta_hat_pct_per_submap']:+.2f}%/submap, wheel_rms={wheel['wheel_rms_pct']:.2f}%"
+                    f"beta_hat={wheel['beta_hat_pct_per_submap']:+.2f}%/submap, wheel_rms={wheel['wheel_rms_pct']:.2f}% "
+                    f"(h={wheel['floor_heights']})"
                 )
 
     # ---------- CARD B: Topology of Disagreement across adjacent overlapping submap pairs ----------
@@ -316,14 +404,25 @@ def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
             pb_in_a = (s_ba * (R_ba @ b["p"].T).T) + t_ba
             Rb_in_a = np.einsum("ij,njk->nik", R_ba, b["R"])
 
-            # Scale-normalize threshold if unscaled monocular (use camera height ~ 1.4m heuristic if needed)
-            tau_eff = tau_disagree
+            # Single-SLAM GT-free metric scale normalization for unscaled monocular SLAMs
+            # using submap A's own estimated floor height (nominal handheld height ~1.35m)
+            # so Card B's physical thresholds (0.14m, 2.0m², pedestrian extents) are apples-to-apples!
+            s_norm = 1.0
+            if not is_metric:
+                st_a = prim_floor_stats.get(a["id"])
+                if st_a is None:
+                    st_a = estimate_submap_floor_stats(a["pts"], a["p"], a["R"], pose_convention=pose_conv)
+                if st_a is not None and st_a["floor_height"] > 0.05:
+                    s_norm = 1.35 / st_a["floor_height"]
+
             rep = cardB.evaluate_topology_of_disagreement(
-                a["pts"], a["p"], a["R"],
-                pts_b_in_a, pb_in_a, Rb_in_a,
-                tau_disagree=tau_eff,
+                a["pts"] * s_norm, a["p"] * s_norm, a["R"],
+                pts_b_in_a * s_norm, pb_in_a * s_norm, Rb_in_a,
+                tau_disagree=tau_disagree,
+                pose_convention=pose_conv,
             )
             rep["pair"] = f"{a['id']}<->{b['id']}"
+            rep["metric_scale_norm"] = round(float(s_norm), 3)
             pair_reports.append(rep)
 
         valid_p = [r for r in pair_reports if r.get("valid")]
@@ -375,16 +474,33 @@ def write_combined_markdown(results: list, out_path: Path):
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+SLAM_DIR_CANDIDATES = [
+    ("fastlivo2", ["fastlivo2", "fastlivo2_submaps"]),
+    ("droid", ["droid", "droid_submaps"]),
+    ("mast3r", ["mast3r", "mast3r_submaps"]),
+    ("vggt", ["vggt", "vggt_submaps"]),
+    ("lio", ["lio", "lio_submaps"]),
+]
+
+
+def _find_slam_subdir(tag_dir: Path, names: list):
+    for n in names:
+        sd = tag_dir / n
+        if sd.exists() and sd.is_dir():
+            return sd
+    return None
+
+
 def scan_linux_directories(work_root: Path, map_test_roots: list):
     print("================ SCANNING LINUX DIRECTORIES ================")
     if work_root.exists():
         print(f"[WORK_ROOT] {work_root}")
         for tag_dir in sorted([d for d in work_root.iterdir() if d.is_dir()]):
-            for slam in ["fastlivo2", "droid", "mast3r", "vggt", "lio"]:
-                sd = tag_dir / slam
-                if sd.exists():
+            for slam, cand_names in SLAM_DIR_CANDIDATES:
+                sd = _find_slam_subdir(tag_dir, cand_names)
+                if sd is not None:
                     p, b = discover_submaps_in_dir(sd)
-                    print(f"  - {tag_dir.name}/{slam}: {len(p)} primary submaps, {len(b)} bridges")
+                    print(f"  - {tag_dir.name}/{sd.name}: {len(p)} primary submaps, {len(b)} bridges")
     else:
         print(f"[WORK_ROOT] Not found: {work_root}")
 
@@ -483,9 +599,9 @@ def main():
         for tag_dir in sorted([d for d in args.work_root.iterdir() if d.is_dir()]):
             if "stair" in tag_dir.name.lower():
                 continue  # skip broken stairs bag by default
-            for slam in ["fastlivo2", "droid", "mast3r", "vggt", "lio"]:
-                sd = tag_dir / slam
-                if sd.exists():
+            for slam, cand_names in SLAM_DIR_CANDIDATES:
+                sd = _find_slam_subdir(tag_dir, cand_names)
+                if sd is not None:
                     is_met = slam in ("fastlivo2", "lio")
                     targets.append((f"{tag_dir.name}_{slam}", sd, is_met))
 

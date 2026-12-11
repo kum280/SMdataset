@@ -382,9 +382,13 @@ def filter_corridor_core(xyz_canon: np.ndarray, wall_margin_frac: float = 0.14):
 
     mid = (xyz_canon[:, 2] > z_floor + 0.22 * H) & (xyz_canon[:, 2] < z_floor + 0.78 * H)
     y_mid = xyz_canon[mid, 1]
-    y_c = float(np.median(y_mid))
-    y_left = dominant_peak_1d(y_mid[y_mid < y_c], bw, q_lo=10.0, q_hi=98.0)
-    y_right = dominant_peak_1d(y_mid[y_mid > y_c], bw, q_lo=2.0, q_hi=90.0)
+    # Use symmetric quantile midpoint (NOT median!) so a denser single wall cannot pull y_c onto itself!
+    y_c = 0.5 * float(np.percentile(y_mid, 15) + np.percentile(y_mid, 85))
+    y_gap = 0.15 * H
+    left_c = y_mid[y_mid < y_c - y_gap]
+    right_c = y_mid[y_mid > y_c + y_gap]
+    y_left = dominant_peak_1d(left_c if len(left_c) >= 30 else y_mid[y_mid < y_c], bw, q_lo=10.0, q_hi=98.0)
+    y_right = dominant_peak_1d(right_c if len(right_c) >= 30 else y_mid[y_mid > y_c], bw, q_lo=2.0, q_hi=90.0)
     W = max(y_right - y_left, 0.2)
 
     ym = wall_margin_frac * W
@@ -420,8 +424,8 @@ def compute_no_reference_csti(xyz: np.ndarray, n_slices: int = 24, trim_frac: fl
         if m.sum() < 250:
             continue
         sub = p[m]
-        # Reject extreme doorway rays far outside +/- 0.8*W_glob from local slice median Y
-        y_loc_c = float(np.median(sub[:, 1]))
+        # Reject extreme doorway rays far outside +/- 1.15*W_glob from local slice corridor midpoint
+        y_loc_c = 0.5 * float(np.percentile(sub[:, 1], 15) + np.percentile(sub[:, 1], 85))
         sub_c = sub[np.abs(sub[:, 1] - y_loc_c) < 1.15 * W_glob]
         if len(sub_c) < 150:
             continue
@@ -442,9 +446,13 @@ def compute_no_reference_csti(xyz: np.ndarray, n_slices: int = 24, trim_frac: fl
         ym = sub_c[mid_band, 1]
         if len(ym) < 60:
             continue
-        ym_c = float(np.median(ym))
-        left_y = ym[ym < ym_c]
-        right_y = ym[ym > ym_c]
+        ym_c = 0.5 * float(np.percentile(ym, 15) + np.percentile(ym, 85))
+        y_gap_s = 0.12 * H_i
+        left_y = ym[ym < ym_c - y_gap_s]
+        right_y = ym[ym > ym_c + y_gap_s]
+        if len(left_y) < 25 or len(right_y) < 25:
+            left_y = ym[ym < ym_c]
+            right_y = ym[ym > ym_c]
         if len(left_y) < 25 or len(right_y) < 25:
             continue
         # Use inner-biased percentiles (q_lo=15 for left, q_hi=85 for right) to ignore open doorways
@@ -1261,7 +1269,10 @@ def run_maptest_benchmark(map_root: Path, out_dir: Path, extra_specs: list):
 def main():
     ap = argparse.ArgumentParser(description="Map-Centric Scale Drift Evaluation Suite")
     ap.add_argument("--self-test", action="store_true", help="Run synthetic corridor verification test")
-    ap.add_argument("--map-root", type=Path, default=Path("/home/jiji/Desktop/MAP TEST"), help="MAP TEST root folder")
+    default_map_root = Path("/home/jiji/Desktop/MAP test")
+    if not default_map_root.exists() and Path("/home/jiji/Desktop/MAP TEST").exists():
+        default_map_root = Path("/home/jiji/Desktop/MAP TEST")
+    ap.add_argument("--map-root", type=Path, default=default_map_root, help="MAP test root folder")
     ap.add_argument("--out-dir", type=Path, default=Path("./scale_drift_eval"), help="Output folder")
     ap.add_argument("--extra", action="append", default=[], help="Extra PCD as Label=/path/to/map.pcd (repeatable)")
     ap.add_argument("--test", type=Path, default=None, help="Single custom test PCD")

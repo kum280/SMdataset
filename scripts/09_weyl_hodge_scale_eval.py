@@ -179,15 +179,17 @@ def extract_symmetric_weyl_edge(ti, pi, Ri, tj, pj, Rj, trim_sec: float = 1.5, m
     # Symmetric geometric mean guarantees omega_ij = -omega_ji!
     s_sym = math.sqrt(s_fwd / max(s_bwd, 1e-9))
     omega_ij = math.log(max(s_sym, 1e-9))
-    # Symmetric rotation average on SO(3)
+    # Symmetric rotation average on SO(3): R_fwd maps i -> j, so R_ij = R_mid.T maps j -> i
+    # This matches right-composition in hodge_decompose_weyl: R_ab @ R_bc @ R_ac.T = (Ra Rb^T)(Rb Rc^T)(Rc Ra^T) = I!
     R_mid = R_fwd @ Rotation.from_rotvec(0.5 * Rotation.from_matrix(R_fwd.T @ R_bwd.T).as_rotvec()).as_matrix()
+    R_ji = R_mid.T
     path_len = float(np.sum(np.linalg.norm(np.diff(pi_q, axis=0), axis=1)))
     rmse_norm = 0.5 * (rmse_fwd + rmse_bwd) / max(path_len, 1.0)
     weight = float(np.clip(1.0 / max(rmse_norm * 20.0, 0.25), 0.1, 4.0))
     return {
         "omega_ij": omega_ij,
         "s_sym": s_sym,
-        "R_ij": R_mid,
+        "R_ij": R_ji,
         "weight": weight,
         "overlap_sec": float(t1 - t0),
         "rmse_fwd": rmse_fwd,
@@ -331,18 +333,34 @@ def hodge_decompose_weyl(num_nodes: int, edges: list, triangles: list,
 # =============================================================================
 def adaptive_ground_wheel_beta(consecutive_log_scales: list, floor_heights: list,
                                floor_normals: list, floor_inlier_ratios: list,
-                               max_normal_jump_deg: float = 4.0, min_inlier: float = 0.25):
+                               max_normal_jump_deg: float = 4.0, min_inlier: float = 0.25,
+                               R_edges_consec: list = None):
     """Extend an open-loop chain with Virtual Ground-Gauge Node G, automatically attenuating
     wheel edge weights on stairs/escalators where flat-floor assumption breaks!
-      c_k = omega_{k, k+1} - log(h_k / h_{k+1})
+      c_k = omega_{k, k+1} - log(h_{k+1} / h_k)
     Weighted median gives systematic scale drift beta_hat (%/submap) without false alarms on stairs.
+    Supports None entries in consecutive_log_scales / floor_heights (e.g. trimmed turnaround gaps),
+    and optional R_edges_consec (R_{k+1 -> k}) to compare floor normals in a shared coordinate frame.
     """
     assert len(consecutive_log_scales) == len(floor_heights) - 1
     c_vals, w_vals, active_flags = [], [], []
     for k, om_k in enumerate(consecutive_log_scales):
         hk, hk1 = floor_heights[k], floor_heights[k + 1]
+        if (
+            om_k is None or hk is None or hk1 is None
+            or floor_normals[k] is None or floor_normals[k + 1] is None
+            or floor_inlier_ratios[k] is None or floor_inlier_ratios[k + 1] is None
+        ):
+            c_vals.append(0.0)
+            w_vals.append(0.0)
+            active_flags.append(False)
+            continue
+
         nk = np.asarray(floor_normals[k], dtype=np.float64)
         nk1 = np.asarray(floor_normals[k + 1], dtype=np.float64)
+        if R_edges_consec is not None and R_edges_consec[k] is not None:
+            # Rotate submap (k+1)'s local floor normal into submap k's frame before angle check!
+            nk1 = np.asarray(R_edges_consec[k], dtype=np.float64) @ nk1
         nk /= max(np.linalg.norm(nk), 1e-12)
         nk1 /= max(np.linalg.norm(nk1), 1e-12)
         ang_deg = math.degrees(math.acos(float(np.clip(np.dot(nk, nk1), -1.0, 1.0))))
