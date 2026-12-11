@@ -305,8 +305,68 @@ def classify_disagreement_component(comp_pts: np.ndarray):
     }
 
 
+def write_rgb_pcd(path: Path, xyz: np.ndarray, rgb_u8: np.ndarray):
+    """Write CloudCompare/PCL-compatible binary XYZRGB .pcd (packed float32 rgb)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    xyz = np.asarray(xyz, dtype=np.float32)
+    rgb_u8 = np.asarray(rgb_u8, dtype=np.uint8)
+    n = len(xyz)
+    if n == 0:
+        return
+    rgb_u32 = (
+        (rgb_u8[:, 0].astype(np.uint32) << 16)
+        | (rgb_u8[:, 1].astype(np.uint32) << 8)
+        | rgb_u8[:, 2].astype(np.uint32)
+    )
+    rgb_f32 = rgb_u32.view(np.float32)
+    rec = np.empty(n, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("rgb", "<f4")])
+    rec["x"] = xyz[:, 0]
+    rec["y"] = xyz[:, 1]
+    rec["z"] = xyz[:, 2]
+    rec["rgb"] = rgb_f32
+    header = (
+        "# .PCD v0.7 - Point Cloud Data file format\n"
+        "VERSION 0.7\n"
+        "FIELDS x y z rgb\n"
+        "SIZE 4 4 4 4\n"
+        "TYPE F F F F\n"
+        "COUNT 1 1 1 1\n"
+        f"WIDTH {n}\n"
+        "HEIGHT 1\n"
+        "VIEWPOINT 0 0 0 1 0 0 0\n"
+        f"POINTS {n}\n"
+        "DATA binary\n"
+    )
+    with path.open("wb") as f:
+        f.write(header.encode("ascii"))
+        rec.tofile(f)
+
+
+def _rotation_to_zup(cam_rot: np.ndarray, pose_convention: str) -> np.ndarray:
+    """Minimal 3D rotation aligning the trajectory's vertical UP axis to [0, 0, 1] for CloudCompare."""
+    if cam_rot is None or len(cam_rot) == 0:
+        return np.eye(3, dtype=np.float64)
+    up = -np.mean(cam_rot[:, :, 1], axis=0) if pose_convention == "pinhole" else np.mean(cam_rot[:, :, 2], axis=0)
+    nrm = float(np.linalg.norm(up))
+    if nrm < 1e-6:
+        return np.eye(3, dtype=np.float64)
+    up = up / nrm
+    target = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    c = float(np.clip(np.dot(up, target), -1.0, 1.0))
+    if c > 0.9999:
+        return np.eye(3, dtype=np.float64)
+    if c < -0.9999:
+        return np.diag([1.0, -1.0, -1.0])
+    axis = np.cross(up, target)
+    s = float(np.linalg.norm(axis))
+    axis /= s
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]], dtype=np.float64)
+    return np.eye(3) + s * K + (1.0 - c) * (K @ K)
+
+
 def peel_planar_ghost_sheets(D_pts: np.ndarray, plane_tol: float = 0.06, min_pts: int = 80,
-                             min_area_m2: float = 2.0, cluster_eps: float = 0.35, max_sheets: int = 6):
+                             min_area_m2: float = 2.0, cluster_eps: float = 0.35, max_sheets: int = 6,
+                             return_points: bool = False):
     """Peel large thin 3D planar ghost sheets (Double-Floor / Double-Wall) from disagreement set D_ij
     via 3D RANSAC + connected-component footprint check BEFORE clustering dynamic pedestrians.
     Crucial in crowded halls (e.g., Seoul Station): pedestrians standing ON a ghost floor touch it in 3D,
@@ -315,6 +375,7 @@ def peel_planar_ghost_sheets(D_pts: np.ndarray, plane_tol: float = 0.06, min_pts
     """
     rem = D_pts.copy()
     sheets = []
+    sheet_pts_list = []
     rng = np.random.default_rng(42)
 
     for _ in range(max_sheets):
@@ -365,6 +426,7 @@ def peel_planar_ghost_sheets(D_pts: np.ndarray, plane_tol: float = 0.06, min_pts
                     "flatness_s3_s2": round(flatness, 3),
                     "normal": [round(float(x), 3) for x in best_n],
                 })
+                sheet_pts_list.append(comp.copy())
                 found_sheet = True
                 # Mark points belonging to this coherent sheet for peeling
                 d_to_comp, _ = cKDTree(comp).query(rem[in_indices], workers=-1)
@@ -374,6 +436,8 @@ def peel_planar_ghost_sheets(D_pts: np.ndarray, plane_tol: float = 0.06, min_pts
             break
         rem = rem[~remove_mask]
 
+    if return_points:
+        return sheets, rem, sheet_pts_list
     return sheets, rem
 
 
@@ -382,7 +446,8 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
                                       voxel_size: float = 0.08, tau_disagree: float = 0.14,
                                       cluster_eps: float = 0.30, fov_h_deg: float = 80.0,
                                       fov_v_deg: float = 65.0, max_range: float = 14.0,
-                                      pose_convention: str = "pinhole"):
+                                      pose_convention: str = "pinhole",
+                                      export_pcd_prefix: Path = None):
     """Full Card B pipeline:
       1. Fixed-density voxelization (cancels union density doubling)
       2. Mutual frustum visibility mask (cancels coverage differences!)
@@ -414,7 +479,10 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
     raw_disagree_rate_pct = float((len(dis_a) + len(dis_b)) / max(len(va_mut) + len(vb_mut), 1) * 100.0)
 
     # Step 4: Peel large planar ghost sheets (Double-Floor / Double-Wall) first!
-    ghosts, D_rem = peel_planar_ghost_sheets(D_pts, plane_tol=0.06, min_pts=80, min_area_m2=2.0, cluster_eps=max(cluster_eps, 0.35))
+    ghosts, D_rem, peeled_ghost_pts = peel_planar_ghost_sheets(
+        D_pts, plane_tol=0.06, min_pts=80, min_area_m2=2.0,
+        cluster_eps=max(cluster_eps, 0.35), return_points=True,
+    )
 
     # Step 5: 3D H_0 persistence clustering on remaining non-sheet points (Pedestrians vs Noise)
     comps, noise_pts = cluster_3d_h0_components(D_rem, eps=cluster_eps, min_pts=12)
@@ -424,6 +492,79 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
     ghosts = ghosts + ghosts_extra
     blobs = [c for c in classified_rem if c["label"] == "dynamic_blob"]
     noise_c = [c for c in classified_rem if c["label"] == "noise_cluster"]
+
+    # Optional CloudCompare RGB PCD visualization export (Z-up oriented):
+    #   Gray   (165,165,165) = Static Agreement
+    #   Red    (255, 35, 35) = Ghost Sheets (Double-Floor / Double-Wall)
+    #   Cyan   (  0,195,255) = Dynamic Blobs (Pedestrians / Moving Objects)
+    #   Yellow (255,220, 40) = Unclassified Disagreement Noise
+    exported_files = []
+    if export_pcd_prefix is not None:
+        R_zup = _rotation_to_zup(cam_ra, pose_convention)
+        def _rot(arr):
+            return (R_zup @ arr.T).T if len(arr) > 0 else np.zeros((0, 3), dtype=np.float64)
+
+        agree_pts = np.concatenate([va_mut[da <= tau_disagree], vb_mut[db <= tau_disagree]], axis=0)
+        agree_pts = voxel_downsample(agree_pts, voxel_size)
+
+        ghost_arrays = list(peeled_ghost_pts) + [c for c, m in zip(comps, classified_rem) if m["label"] == "ghost_sheet"]
+        blob_arrays = [c for c, m in zip(comps, classified_rem) if m["label"] == "dynamic_blob"]
+        noise_arrays = [c for c, m in zip(comps, classified_rem) if m["label"] == "noise_cluster"]
+
+        ghost_xyz = np.concatenate(ghost_arrays, axis=0) if ghost_arrays else np.zeros((0, 3))
+        blob_xyz = np.concatenate(blob_arrays, axis=0) if blob_arrays else np.zeros((0, 3))
+        # Isolated noise points in D_rem not belonging to any component
+        if len(D_rem) > 0 and len(comps) > 0:
+            all_comp_xyz = np.concatenate(comps, axis=0)
+            d_iso, _ = cKDTree(all_comp_xyz).query(D_rem, workers=-1)
+            iso_xyz = D_rem[d_iso > 1e-4]
+            if len(iso_xyz) > 0:
+                noise_arrays.append(iso_xyz)
+        elif len(D_rem) > 0:
+            noise_arrays.append(D_rem)
+        noise_xyz = np.concatenate(noise_arrays, axis=0) if noise_arrays else np.zeros((0, 3))
+
+        agree_z = _rot(agree_pts)
+        ghost_z = _rot(ghost_xyz)
+        blob_z = _rot(blob_xyz)
+        noise_z = _rot(noise_xyz)
+
+        def _pack(parts_with_rgb):
+            xs, cs = [], []
+            for p_arr, col in parts_with_rgb:
+                if len(p_arr) > 0:
+                    xs.append(p_arr)
+                    cs.append(np.repeat(np.array([col], dtype=np.uint8), len(p_arr), axis=0))
+            if not xs:
+                return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint8)
+            return np.concatenate(xs, axis=0), np.concatenate(cs, axis=0)
+
+        p_all, c_all = _pack([
+            (agree_z, (165, 165, 165)),
+            (noise_z, (255, 220, 40)),
+            (blob_z, (0, 195, 255)),
+            (ghost_z, (255, 35, 35)),
+        ])
+        p_dis, c_dis = _pack([
+            (noise_z, (255, 220, 40)),
+            (blob_z, (0, 195, 255)),
+            (ghost_z, (255, 35, 35)),
+        ])
+        p_gh, c_gh = _pack([(ghost_z, (255, 35, 35))])
+
+        prefix = Path(export_pcd_prefix)
+        f_all = Path(f"{prefix}_ALL_colored.pcd")
+        f_dis = Path(f"{prefix}_DISAGREE_ONLY.pcd")
+        f_gh = Path(f"{prefix}_GHOST_ONLY_red.pcd")
+        if len(p_all) > 0:
+            write_rgb_pcd(f_all, p_all, c_all)
+            exported_files.append(str(f_all))
+        if len(p_dis) > 0:
+            write_rgb_pcd(f_dis, p_dis, c_dis)
+            exported_files.append(str(f_dis))
+        if len(p_gh) > 0:
+            write_rgb_pcd(f_gh, p_gh, c_gh)
+            exported_files.append(str(f_gh))
 
     total_mut = max(len(va_mut) + len(vb_mut), 1)
     ghost_pts = sum(c["num_pts"] for c in ghosts)

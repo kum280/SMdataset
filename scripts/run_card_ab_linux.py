@@ -266,7 +266,8 @@ def estimate_submap_floor_stats(pcd_pts: np.ndarray, cam_pos: np.ndarray, cam_ro
 # 3. Run Card A + Card B on One SLAM Folder
 # =============================================================================
 def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
-                         tau_disagree: float = 0.14, run_card_a: bool = True, run_card_b: bool = True):
+                         tau_disagree: float = 0.14, run_card_a: bool = True, run_card_b: bool = True,
+                         export_pcd_dir: Path = None):
     primary, bridges = discover_submaps_in_dir(slam_dir)
     if len(primary) < 2:
         print(f"  [SKIP] {label}: need >=2 submaps in {slam_dir} (found {len(primary)})")
@@ -415,11 +416,16 @@ def evaluate_single_slam(label: str, slam_dir: Path, is_metric: bool = False,
                 if st_a is not None and st_a["floor_height"] > 0.05:
                     s_norm = 1.35 / st_a["floor_height"]
 
+            pcd_prefix = None
+            if export_pcd_dir is not None:
+                pcd_prefix = Path(export_pcd_dir) / label / f"pair{k}_{a['id']}_{b['id']}"
+
             rep = cardB.evaluate_topology_of_disagreement(
                 a["pts"] * s_norm, a["p"] * s_norm, a["R"],
                 pts_b_in_a * s_norm, pb_in_a * s_norm, Rb_in_a,
                 tau_disagree=tau_disagree,
                 pose_convention=pose_conv,
+                export_pcd_prefix=pcd_prefix,
             )
             rep["pair"] = f"{a['id']}<->{b['id']}"
             rep["metric_scale_norm"] = round(float(s_norm), 3)
@@ -578,6 +584,7 @@ def main():
     ap.add_argument("--work-root", type=Path, default=Path("/home/jiji/Desktop/SMdataset/data_2611/map_test_work"))
     ap.add_argument("--slam-dir", action="append", default=[], help="Explicit target as Label=/path/to/slam_dir (repeatable)")
     ap.add_argument("--out-dir", type=Path, default=Path("./card_ab_results"))
+    ap.add_argument("--export-pcd-dir", type=Path, default=None, help="Export CloudCompare RGB visualization PCDs for Card B")
     ap.add_argument("--tau", type=float, default=0.14, help="Card B disagreement threshold (m)")
     args = ap.parse_args()
 
@@ -611,9 +618,28 @@ def main():
 
     results = []
     for lbl, sd, is_met in targets:
-        r = evaluate_single_slam(lbl, sd, is_metric=is_met, tau_disagree=args.tau)
+        r = evaluate_single_slam(lbl, sd, is_metric=is_met, tau_disagree=args.tau, export_pcd_dir=args.export_pcd_dir)
         if r is not None:
             results.append(r)
+
+    if args.export_pcd_dir is not None:
+        args.export_pcd_dir.mkdir(parents=True, exist_ok=True)
+        (args.export_pcd_dir / "README_색상표.txt").write_text(
+            "=== Card B (Topology of Disagreement) CloudCompare 컬러 시각화 가이드 ===\n\n"
+            "[색상 범례]\n"
+            "  - 회색 (Gray,   RGB 165,165,165) : 정상 정적 일치 구조 (Static Agreement, d <= 14cm)\n"
+            "  - 빨강 (Red,    RGB 255, 35, 35) : Ghost Sheet (이중 바닥 / 이중 벽 왜곡)\n"
+            "  - 파랑 (Cyan,   RGB   0,195,255) : Dynamic Blob (보행자 / 동적 객체)\n"
+            "  - 노랑 (Yellow, RGB 255,220, 40) : Noise (미분류 산발 불일치 점)\n\n"
+            "[파일 종류 — 각 서브맵 페어별 3개, 모두 동일 Z-up 미터 좌표계로 1:1 정합됨]\n"
+            "  1) *_ALL_colored.pcd   : 회색 배경 + 빨강/파랑/노랑 전체 통합 보기 (가장 먼저 열기 추천!)\n"
+            "  2) *_DISAGREE_ONLY.pcd : 불일치 영역(빨강+파랑+노랑)만 분리\n"
+            "  3) *_GHOST_ONLY_red.pcd: 빨강 Ghost Sheet(이중 바닥/벽)만 단독 분리\n\n"
+            "[CloudCompare 추천 보는 법]\n"
+            "  - 같은 맵 폴더에서 FAST-LIVO2 / DROID / MASt3R 의 pair0_sub00_sub01_ALL_colored.pcd 를\n"
+            "    나란히 열어보면 왜 FL2는 2%대, DROID/MASt3R은 12~24%대인지 한눈에 보입니다!\n",
+            encoding="utf-8",
+        )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "card_ab_report.json").write_text(json.dumps(results, indent=2, ensure_ascii=False) + "\n")
