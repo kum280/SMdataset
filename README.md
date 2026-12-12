@@ -66,18 +66,53 @@
 
 | 섭동 축 (Injected Error) | **WeylTopo Card A** | **WeylTopo Card B (`Ghost %`)** | Merged MME | Merged SurfThick |
 | :--- | :---: | :---: | :---: | :---: |
-| **Scale Drift (`0–18% / sub`)** | Curl: **1.000** / 1.000 | 0.762 / 0.571 | 0.976 / 0.929 | 1.000 / 1.000 |
-| **Rotation Drift (`0–8° / sub`)** | $K_{\text{riem}}$: **1.000** / 1.000 | **0.943** / 0.867 | 0.486 / 0.333 | 0.486 / 0.333 |
-| **Tracking Jump (`0–80 cm`)** | — | **0.893** / 0.809 | 0.143 / 0.238 *(25cm↑ 역전)* | 0.214 / 0.333 *(25cm↑ 역전)* |
+| **Scale Drift (`0–18% / sub`)** | Curl: **1.000** / 1.000 | **0.929** / 0.857 | 0.976 / 0.929 | 1.000 / 1.000 |
+| **Rotation Drift (`0–8° / sub`)** | $K_{\text{riem}}$: **1.000** / 1.000 | **1.000** / 1.000 | 0.486 / 0.333 | 0.486 / 0.333 |
+| **Tracking Jump (`0–80 cm`)** | — | **0.929** / 0.809 | 0.143 / 0.238 *(25cm↑ 역전)* | 0.214 / 0.333 *(25cm↑ 역전)* |
 
-- **3D Tilt Invariance (`8.0°` 전역 기울기)**: `K_riem = 0.01°`, `Ghost = 2.61%` (완전 불변)
-- **Global Constant Scale Null-Space (`0.70×`)**: `K_weyl = 0.08%`, `Ghost = 2.00%` (외부 스케일 사전정보 없이 관측 불가능한 게이지 자유도 정직 검증)
+- **3D Tilt Invariance (`8.0°` 전역 기울기)**: `K_riem = 0.01°`, `Ghost = 2.06%` vs `1.92%` (`0.14%p` 차, 완전 불변)
+- **Global Constant Scale Null-Space (`0.70×`)**: `K_weyl = 0.08%`, `Ghost = 1.91% == 1.91%` (완전 불변)
 
 ![Phase 2B Sensitivity Curves](results/phase2_baselines_sensitivity/phase2_sensitivity_curves.png)
 
 > 상세 리포트: [`results/phase2_baselines_sensitivity/phase2_baselines_summary.md`](results/phase2_baselines_sensitivity/phase2_baselines_summary.md) · [`results/phase2_baselines_sensitivity/phase2_sensitivity_summary.md`](results/phase2_baselines_sensitivity/phase2_sensitivity_summary.md)
 
-#### C. Card B 3-View 고스트 시트 시각화 예시 (`seoul_1`)
+---
+
+### 3. Phase 2C — 외부 공개 True-GT 검증 (TUM RGB-D MoCap 6개 시퀀스 × 3 SLAM = 18런)
+
+외부 밀리미터급 MoCap GT(`tum_fr1_room`, `tum_fr1_plant`, `tum_fr1_floor`, `tum_fr2_desk`, `tum_fr2_large_no_loop`, `tum_fr3_long_office` × `droid_rgbd`, `droid_mono`, `mast3r_mono`)로 18개 런을 검증한 결과, 기존 5개 GT-Free 베이스라인은 전부 무상관~역상관으로 붕괴했으나 **WeylTopo Card B만 유일하게 통계적으로 유의한($p < 0.03$) 양의 상관관계**를 기록했습니다.
+
+| Metric (Zero-GT, Single-SLAM) | Spearman $\rho$ vs GT ATE ($p$) | Kendall $\tau$ | Spearman $\rho$ vs GT Scale ($p$) | Pairwise Acc (전체 / $\|\Delta\text{ATE}\| \ge 2\text{cm}$) |
+| :--- | :---: | :---: | :---: | :---: |
+| **WeylTopo Card B Ghost** | **+0.525 (`p = 0.0252`)** | **+0.346** | +0.434 (0.072) | 66.7% (12/18) / 71.4% (10/14) |
+| **WeylTopo Card B FiltrationAUC** | **+0.515 (`p = 0.0288`)** | **+0.333** | **+0.447 (0.063)** | 61.1% (11/18) / 64.3% (9/14) |
+| **WeylTopo Card A Sim3Defect** | +0.300 (0.226) | +0.229 | +0.174 (0.489) | **77.8% (14/18)** / **85.7% (12/14)** |
+| Baseline Merged MME | -0.116 (0.648) | -0.066 | +0.201 (0.423) | 55.6% (10/18) / 57.1% (8/14) |
+| Baseline Merged Thick | -0.055 (0.829) | -0.006 | +0.189 (0.453) | 66.7% (12/18) / 71.4% (10/14) |
+| Baseline Single MME | -0.457 (0.057) | -0.307 | -0.162 (0.521) | 27.8% (5/18) / — |
+| Baseline Single Thick | -0.393 (0.107) | -0.242 | -0.117 (0.645) | 33.3% (6/18) / 35.7% (5/14) |
+
+![Phase 2C External True-GT Correlation](results/phase2_external_gt/phase2_external_gt_correlation.png)
+
+> 상세 리포트: [`results/phase2_external_gt/phase2_external_gt_summary.md`](results/phase2_external_gt/phase2_external_gt_summary.md)
+
+---
+
+### 4. Phase 2 P2-4 — 센서 모달리티 Ablation (`FAST-LIVO2` vs 순수 `FAST-LIO2`)
+
+| Run | Card B Ghost (%) | Filt AUC (%) | Card A Curl (%) | $K_{\text{riem}}$ (°) | Sim3 Defect (%) | Diagnosis |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `1116` LIVO (10 Hz Cam) | **1.90%** | **1.26%** | 0.00% | 0.00° | 0.94% | `Healthy` |
+| `1116` LIO-only (`img_en=0`) | **2.11%** | **1.34%** | 0.05% | 0.09° | 0.23% | `Healthy_Dynamic_Scene` |
+| `library1` LIVO (5 Hz Cam) | **18.96%** | **18.07%** | **2.95%** | **3.68°** | **50.79%** | `Severe_Collapse` |
+| `library1` LIO-only (`img_en=0`) | **15.44%** | **14.65%** | **0.04%** | **4.64°** | **55.79%** | `Severe_Collapse` |
+
+- `library1`에서 5 Hz 카메라를 끄자 **스케일 Curl(`2.95% → 0.04%`)은 완전 소멸**했으나 순수 LiDAR-IMU 자체의 협소 복도 기하 퇴화(`Ghost 15.44%`, $K_{\text{riem}} = 4.64°$)가 남아, 5 Hz VIO 스케일 붕괴와 LiDAR 기하 퇴화를 **Zero-GT로 독립 분해**했습니다.
+
+> 상세 리포트: [`results/phase2_lio_ablation/lio_ablation_summary.md`](results/phase2_lio_ablation/lio_ablation_summary.md)
+
+#### Card B 3-View 고스트 시트 시각화 예시 (`seoul_1`)
 ![seoul_1 FAST-LIVO2 Card B](results/card_ab_seoul1/seoul_1_fastlivo2_raw_cardB_3view.png)
 ![seoul_1 MASt3R Card B](results/card_ab_seoul1/seoul_1_mast3r_cardB_3view.png)
 
@@ -123,13 +158,16 @@ SMdataset/
 │   ├── 15_phase2_external_gt_eval.py          # Phase 2C(외부 공개 데이터셋 True-GT 상관 검증)
 │   ├── 16a_run_tum_droid.py                   # TUM RGB-D DROID-SLAM(RGB-D & Mono) 배치 실행기
 │   ├── 16b_run_tum_mast3r.py                  # TUM RGB-D MASt3R-SLAM 배치 실행기
+│   ├── 17_run_lio_only_ablation.py            # Phase 2 P2-4 순수 LiDAR-Inertial(img_en=0) Ablation
 │   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
 ├── results/
 │   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과
 │   ├── card_ab/                               # 1116 / roof / Renaissance1 / ch_5th Card A/B 결과
 │   ├── card_ab_library1/                      # library1 (5Hz) Card A/B 결과 및 3-View 이미지
 │   ├── card_ab_seoul1/                        # seoul_1 (339m) Card A/B 결과 및 3-View 이미지
-│   └── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
+│   ├── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
+│   ├── phase2_external_gt/                    # Phase 2C TUM MoCap 18개 런 True-GT 상관 결과
+│   └── phase2_lio_ablation/                   # Phase 2 P2-4 LIVO vs LIO-only 센서 Ablation 결과
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
