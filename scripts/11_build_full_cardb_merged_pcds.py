@@ -11,7 +11,10 @@ import importlib.util
 import json
 from pathlib import Path
 import numpy as np
-from scipy.spatial import cKDTree
+try:
+    from scipy.spatial import cKDTree
+except ImportError:
+    cKDTree = None
 
 _HERE = Path(__file__).resolve().parent
 

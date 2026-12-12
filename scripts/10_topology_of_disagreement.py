@@ -217,7 +217,7 @@ def cluster_3d_h0_components(pts: np.ndarray, eps: float = 0.25, min_pts: int = 
     """
     n = len(pts)
     if n == 0:
-        return [], []
+        return [], 0
     cell = eps
     keys = np.floor(pts / cell).astype(np.int64)
     grid = {}

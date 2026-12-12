@@ -14,7 +14,10 @@ import json
 import math
 from pathlib import Path
 import numpy as np
-from scipy.spatial import cKDTree
+try:
+    from scipy.spatial import cKDTree
+except ImportError:
+    cKDTree = None
 
 _HERE = Path(__file__).resolve().parent
 SCRATCH_TOPO = Path("/home/jiji/.gemini/antigravity/brain/55c9e373-3d5d-4db3-a759-6533b78b0ace/scratch")
@@ -32,10 +35,18 @@ def _load(name: str, path: Path):
 
 cardA = _load("cardA", _HERE / "09_weyl_hodge_scale_eval.py")
 cardB = _load("cardB", _HERE / "10_topology_of_disagreement.py")
+if cKDTree is None:
+    cKDTree = cardB.cKDTree
 runner = _load("runner", _HERE / "run_card_ab_linux.py")
 merger = _load("merger", _HERE / "11_build_full_cardb_merged_pcds.py")
-renderer = _load("renderer", _HERE / "12_render_cardb_pcd_snapshots.py")
-opt06 = _load("opt06", _HERE / "06_optimize_and_export.py")
+try:
+    renderer = _load("renderer", _HERE / "12_render_cardb_pcd_snapshots.py")
+except Exception:
+    renderer = None
+try:
+    opt06 = _load("opt06", _HERE / "06_optimize_and_export.py")
+except Exception:
+    opt06 = None
 
 
 def rotation_align_vec(v_src: np.ndarray, v_dst: np.ndarray) -> np.ndarray:
@@ -434,16 +445,51 @@ def _umeyama_sim3(src: np.ndarray, dst: np.ndarray, allow_scale: bool = True):
 
 def bidirectional_sim3_icp_revisit(pts_i: np.ndarray, pts_j: np.ndarray,
                                    s_init: float, R_init: np.ndarray, t_init: np.ndarray,
-                                   allow_scale: bool = True):
-    """Bidirectional trimmed Sim(3) ICP for physical spatial revisit edge (i <-> j):
+                                   allow_scale: bool = True,
+                                   p_traj_i: np.ndarray = None, p_traj_j: np.ndarray = None):
+    """Bidirectional reciprocal-overlap Sim(3) ICP for physical spatial revisit edge (i <-> j):
       p_j ≈ s_fwd * R_fwd @ p_i + t_fwd   and   p_i ≈ s_bwd * R_bwd @ p_j + t_bwd
-    Returns symmetric geometric-mean scale s_sym = sqrt(s_fwd / s_bwd) and R_ji = R_mid.T!
+    Fixes partial-overlap scale-shrinkage bias on unequal-length corridors by:
+      1) Cropping both clouds to their mutual spatial intersection (bounding box + margin)
+         under the initial transform (s_init, R_init, t_init).
+      2) Requiring reciprocal nearest neighbors (mutual NN) + Huber-trimmed distance threshold
+         inside every ICP iteration so non-overlapping corridor tails cannot pull scale down.
+      3) Returning quality diagnostics (icp_asymmetry = |log(s_f * s_b)|, inl_min, overlap_pts)
+         and downweighting low-confidence revisit edges automatically.
     """
-    # Scale-adaptive voxelization (~12cm equivalent)
-    span_i = max(float(np.linalg.norm(np.percentile(pts_i, 95, axis=0) - np.percentile(pts_i, 5, axis=0))), 1.0)
-    span_j = max(float(np.linalg.norm(np.percentile(pts_j, 95, axis=0) - np.percentile(pts_j, 5, axis=0))), 1.0)
-    pi = cardB.voxel_downsample(pts_i, max(0.015, span_i / 180.0))
-    pj = cardB.voxel_downsample(pts_j, max(0.015, span_j / 180.0))
+    # 1) Mutual spatial intersection cropping in j's frame under initial guess
+    pts_i_init_in_j = (s_init * (R_init @ pts_i.T).T) + t_init
+    span_j_full = max(float(np.linalg.norm(np.percentile(pts_j, 95, axis=0) - np.percentile(pts_j, 5, axis=0))), 1.0)
+    margin = max(0.08 * span_j_full, 1.0)
+
+    lo_i, hi_i = np.percentile(pts_i_init_in_j, 2, axis=0), np.percentile(pts_i_init_in_j, 98, axis=0)
+    lo_j, hi_j = np.percentile(pts_j, 2, axis=0), np.percentile(pts_j, 98, axis=0)
+    ov_lo = np.maximum(lo_i, lo_j) - margin
+    ov_hi = np.minimum(hi_i, hi_j) + margin
+
+    if np.all(ov_hi > ov_lo):
+        mi = np.all((pts_i_init_in_j >= ov_lo) & (pts_i_init_in_j <= ov_hi), axis=1)
+        mj = np.all((pts_j >= ov_lo) & (pts_j <= ov_hi), axis=1)
+        # Optionally refine around closest trajectory revisit anchor if trajectories provided
+        if p_traj_i is not None and p_traj_j is not None and len(p_traj_i) > 0 and len(p_traj_j) > 0:
+            pti_in_j = (s_init * (R_init @ p_traj_i.T).T) + t_init
+            d_tr = np.linalg.norm(pti_in_j[:, None, :] - p_traj_j[None, :, :], axis=2)
+            idx_min = np.unravel_index(int(np.argmin(d_tr)), d_tr.shape)
+            anchor = 0.5 * (pti_in_j[idx_min[0]] + p_traj_j[idx_min[1]])
+            r_anchor = max(0.45 * span_j_full, float(d_tr[idx_min]) + 4.0)
+            mi_a = mi & (np.linalg.norm(pts_i_init_in_j - anchor, axis=1) <= r_anchor)
+            mj_a = mj & (np.linalg.norm(pts_j - anchor, axis=1) <= r_anchor)
+            if mi_a.sum() >= 600 and mj_a.sum() >= 600:
+                mi, mj = mi_a, mj_a
+        pi_crop = pts_i[mi] if mi.sum() >= 500 else pts_i
+        pj_crop = pts_j[mj] if mj.sum() >= 500 else pts_j
+    else:
+        pi_crop, pj_crop = pts_i, pts_j
+
+    span_i = max(float(np.linalg.norm(np.percentile(pi_crop, 95, axis=0) - np.percentile(pi_crop, 5, axis=0))), 1.0)
+    span_j = max(float(np.linalg.norm(np.percentile(pj_crop, 95, axis=0) - np.percentile(pj_crop, 5, axis=0))), 1.0)
+    pi = cardB.voxel_downsample(pi_crop, max(0.015, span_i / 180.0))
+    pj = cardB.voxel_downsample(pj_crop, max(0.015, span_j / 180.0))
     rng = np.random.default_rng(42)
     if len(pi) > 12000:
         pi = pi[rng.choice(len(pi), 12000, replace=False)]
@@ -452,40 +498,68 @@ def bidirectional_sim3_icp_revisit(pts_i: np.ndarray, pts_j: np.ndarray,
 
     def run_icp(src, dst, s0, R0, t0, dst_span):
         s, R, t = float(s0), R0.copy(), t0.copy()
-        tree = cKDTree(dst)
-        for frac in [0.18, 0.10, 0.05, 0.03]:
+        tree_dst = cKDTree(dst)
+        for frac in [0.15, 0.08, 0.045, 0.025]:
             thr = frac * dst_span
             for _ in range(5):
                 q = (s * (R @ src.T).T) + t
-                d, idx = tree.query(q, workers=-1)
-                m = d < thr
-                if m.sum() < 80:
-                    m = d <= np.percentile(d, 40)
-                s, R, t = _umeyama_sim3(src[m], dst[idx[m]], allow_scale=allow_scale)
+                d_sd, idx_sd = tree_dst.query(q, workers=-1)
+                # Reciprocal nearest-neighbor check to prevent partial-overlap tail shrinkage!
+                tree_q = cKDTree(q)
+                d_ds, idx_ds = tree_q.query(dst, workers=-1)
+                mutual = (idx_ds[idx_sd] == np.arange(len(src))) & (d_sd < thr)
+                if mutual.sum() >= 120:
+                    m = mutual
+                else:
+                    m = d_sd < thr
+                    if m.sum() < 80:
+                        m = d_sd <= np.percentile(d_sd, 35)
+                s_new, R_new, t_new = _umeyama_sim3(src[m], dst[idx_sd[m]], allow_scale=allow_scale)
+                # Guard against unphysical single-step scale collapse/explosion
+                if allow_scale:
+                    s_ratio = s_new / max(s0, 1e-6)
+                    if s_ratio < 0.35 or s_ratio > 2.85:
+                        s_new, R_new, t_new = _umeyama_sim3(src[m], dst[idx_sd[m]], allow_scale=False)
+                        s_new = s
+                s, R, t = s_new, R_new, t_new
         q = (s * (R @ src.T).T) + t
-        d, _ = tree.query(q, workers=-1)
-        med = float(np.median(d)) / max(dst_span, 1e-6)
-        inl = float((d < 0.035 * dst_span).mean())
-        return s, R, t, med, inl
+        d_sd, idx_sd = tree_dst.query(q, workers=-1)
+        tree_q = cKDTree(q)
+        _, idx_ds = tree_q.query(dst, workers=-1)
+        recip = (idx_ds[idx_sd] == np.arange(len(src)))
+        d_eval = d_sd[recip] if recip.sum() >= 80 else d_sd
+        med = float(np.median(d_eval)) / max(dst_span, 1e-6)
+        inl = float((d_eval < 0.035 * dst_span).mean())
+        return s, R, t, med, inl, int(recip.sum())
 
     # Forward: i -> j
-    s_f, R_f, t_f, med_f, inl_f = run_icp(pi, pj, s_init, R_init, t_init, span_j)
+    s_f, R_f, t_f, med_f, inl_f, rec_f = run_icp(pi, pj, s_init, R_init, t_init, span_j)
     # Backward: j -> i
     s_inv, R_inv, t_inv = merger.invert_sim3(s_f, R_f, t_f)
-    s_b, R_b, t_b, med_b, inl_b = run_icp(pj, pi, s_inv, R_inv, t_inv, span_i)
+    s_b, R_b, t_b, med_b, inl_b, rec_b = run_icp(pj, pi, s_inv, R_inv, t_inv, span_i)
 
     s_sym = math.sqrt(s_f / max(s_b, 1e-9))
+    icp_asym = abs(math.log(max(s_f * s_b, 1e-9)))
     omega_ij = math.log(max(s_sym, 1e-9))
     R_mid = R_f @ cardA.Rotation.from_rotvec(0.5 * cardA.Rotation.from_matrix(R_f.T @ R_b.T).as_rotvec()).as_matrix()
     R_ji = R_mid.T
-    w = float(np.clip(min(inl_f, inl_b) * 2.5, 0.2, 2.5))
+    inl_min = min(inl_f, inl_b)
+    # Downweight cleanly if reciprocal inliers are low or fwd/bwd scale closure disagrees
+    asym_penalty = math.exp(-3.0 * max(0.0, icp_asym - 0.08))
+    quality = "good" if (inl_min >= 0.45 and icp_asym <= 0.25 and min(rec_f, rec_b) >= 120) else "low_confidence"
+    w = float(np.clip(inl_min * 2.5 * asym_penalty, 0.15 if quality == "good" else 0.05, 2.5))
     return {
         "omega_ij": omega_ij,
         "s_sym": s_sym,
+        "s_fwd": round(float(s_f), 4),
+        "s_bwd": round(float(s_b), 4),
+        "icp_asymmetry": round(float(icp_asym), 4),
         "R_ij": R_ji,
         "weight": w,
         "med_norm": round(0.5 * (med_f + med_b), 4),
-        "inl_min_pct": round(min(inl_f, inl_b) * 100.0, 1),
+        "inl_min_pct": round(inl_min * 100.0, 1),
+        "reciprocal_pts": min(rec_f, rec_b),
+        "quality": quality,
     }
 
 
@@ -580,6 +654,7 @@ def eval_hodge_3comp_case(label: str, prim_nodes: list, bridge_nodes: list,
             rev = bidirectional_sim3_icp_revisit(
                 prim_nodes[u]["pts"], prim_nodes[v]["pts"],
                 s0, R0, t0, allow_scale=True,
+                p_traj_i=prim_nodes[u].get("p"), p_traj_j=prim_nodes[v].get("p"),
             )
             edges.append((u, v))
             omega_list.append(rev["omega_ij"])
@@ -590,9 +665,14 @@ def eval_hodge_3comp_case(label: str, prim_nodes: list, bridge_nodes: list,
                 "pair": f"{prim_nodes[u]['id']}<->{prim_nodes[v]['id']}",
                 "omega_ij": round(float(rev["omega_ij"]), 5),
                 "s_sym": round(float(rev["s_sym"]), 4),
+                "s_fwd": rev["s_fwd"],
+                "s_bwd": rev["s_bwd"],
+                "icp_asymmetry": rev["icp_asymmetry"],
                 "weight": round(float(rev["weight"]), 3),
                 "med_norm": rev["med_norm"],
                 "inl_min_pct": rev["inl_min_pct"],
+                "reciprocal_pts": rev["reciprocal_pts"],
+                "quality": rev["quality"],
             })
 
     # Sort edges canonically by (i, j)
@@ -719,10 +799,51 @@ def run_task3_hodge_3comp():
     print(f"\n[TASK 3 DONE] Saved -> {res_dir / 'hodge_3comp_summary.md'}", flush=True)
 
 
+def _run_revisit_icp_self_test():
+    """Verify unequal-length corridor revisit does NOT suffer partial-overlap scale shrinkage."""
+    rng = np.random.default_rng(7)
+    def make_corridor(x0, x1, n=3000):
+        xs = rng.uniform(x0, x1, n)
+        face = rng.integers(0, 4, n)
+        ys = np.where(face == 0, -1.5, np.where(face == 1, 1.5, rng.uniform(-1.5, 1.5, n)))
+        zs = np.where(face == 2, 0.0, np.where(face == 3, 2.8, rng.uniform(0.0, 2.8, n)))
+        # Add wall pillars at fixed X to make longitudinal alignment identifiable
+        px = np.repeat(np.array([5.0, 10.0, 15.0]), 120) + rng.normal(0, 0.02, 360)
+        py = rng.choice([-1.2, 1.2], 360) + rng.normal(0, 0.02, 360)
+        pz = rng.uniform(0.0, 2.8, 360)
+        pts = np.vstack([np.column_stack([xs, ys, zs]), np.column_stack([px, py, pz])])
+        return pts
+
+    # sub00 spans X=[0, 28m], sub05 spans X=[4, 18m] (unequal lengths, true scale = 1.000!)
+    pts_a = make_corridor(0.0, 28.0, 3500)
+    pts_b = make_corridor(4.0, 18.0, 2500)
+    p_tr_a = np.column_stack([np.linspace(1.0, 27.0, 40), np.zeros(40), np.full(40, 1.3)])
+    p_tr_b = np.column_stack([np.linspace(5.0, 17.0, 30), np.zeros(30), np.full(30, 1.3)])
+
+    # Case 1: True scale = 1.000, slight initial pose perturbation
+    R_init = cardA.Rotation.from_rotvec(np.array([0.0, 0.0, math.radians(2.0)])).as_matrix()
+    t_init = np.array([0.25, -0.15, 0.08])
+    res1 = bidirectional_sim3_icp_revisit(pts_a, pts_b, 1.0, R_init, t_init, allow_scale=True, p_traj_i=p_tr_a, p_traj_j=p_tr_b)
+    print(f"[SELF-TEST 1: True s=1.000 unequal corridor] s_sym={res1['s_sym']:.4f}, asym={res1['icp_asymmetry']:.4f}, inl={res1['inl_min_pct']}%, qual={res1['quality']}")
+    assert abs(res1["s_sym"] - 1.0) < 0.03, f"Expected s_sym ~ 1.00, got {res1['s_sym']}"
+
+    # Case 2: True scale = 1.150 (15% loop scale holonomy!)
+    pts_b_scaled = 1.15 * pts_b
+    p_tr_b_scaled = 1.15 * p_tr_b
+    res2 = bidirectional_sim3_icp_revisit(pts_a, pts_b_scaled, 1.10, np.eye(3), np.zeros(3), allow_scale=True, p_traj_i=p_tr_a, p_traj_j=p_tr_b_scaled)
+    print(f"[SELF-TEST 2: True s=1.150 unequal corridor] s_sym={res2['s_sym']:.4f}, asym={res2['icp_asymmetry']:.4f}, inl={res2['inl_min_pct']}%, qual={res2['quality']}")
+    assert abs(res2["s_sym"] - 1.15) < 0.03, f"Expected s_sym ~ 1.15, got {res2['s_sym']}"
+    print("[PASS] Reciprocal-overlap Revisit ICP self-test PASSED!")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", choices=["1", "2", "3", "all"], default="all")
+    ap.add_argument("--self-test-revisit", action="store_true")
     args = ap.parse_args()
+    if args.self_test_revisit:
+        _run_revisit_icp_self_test()
+        return
     if args.task in ("1", "all"):
         run_task1_seoul1()
     if args.task in ("2", "all"):
