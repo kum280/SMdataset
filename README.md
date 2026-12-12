@@ -110,6 +110,9 @@
 
 - `library1`에서 5 Hz 카메라를 끄자 **스케일 Curl(`2.95% → 0.04%`)은 완전 소멸**했으나 순수 LiDAR-IMU 자체의 협소 복도 기하 퇴화(`Ghost 15.44%`, $K_{\text{riem}} = 4.64°$)가 남아, 5 Hz VIO 스케일 붕괴와 LiDAR 기하 퇴화를 **Zero-GT로 독립 분해**했습니다.
 
+![1116 LIVO vs LIO-only](results/phase2_lio_ablation/1116_livo_vs_lio_comparison.png)
+![library1 LIVO vs LIO-only vs MASt3R](results/phase2_lio_ablation/library1_livo_vs_lio_vs_mast3r_comparison.png)
+
 > 상세 리포트: [`results/phase2_lio_ablation/lio_ablation_summary.md`](results/phase2_lio_ablation/lio_ablation_summary.md)
 
 #### Card B 3-View 고스트 시트 시각화 예시 (`seoul_1`)
