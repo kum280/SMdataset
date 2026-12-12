@@ -485,6 +485,47 @@ def peel_planar_ghost_sheets(D_pts: np.ndarray, plane_tol: float = 0.06, min_pts
     return sheets, rem
 
 
+def estimate_observed_fov_deg(pts: np.ndarray, cam_pos: np.ndarray, cam_rot: np.ndarray,
+                              pose_convention: str = "pinhole",
+                              min_range: float = 0.3, max_range: float = 15.0,
+                              default_h: float = 80.0, default_v: float = 65.0):
+    """Estimate conservative interior FOV (deg) directly from the submap's own 3D points.
+    Eliminates hardcoded camera intrinsics (adapts automatically across 58° Kinect, 75° EuRoC,
+    90° handheld cameras, and wide-FOV LiDAR) and avoids lens-edge coverage false positives!
+    """
+    if pts is None or len(pts) < 100 or cam_pos is None or len(cam_pos) < 1:
+        return default_h, default_v
+    step = max(1, len(cam_pos) // 12)
+    ps, Rs = cam_pos[::step], cam_rot[::step]
+    if pose_convention == "ros_body":
+        Rs = np.einsum("nij,jk->nik", Rs, R_ROS_BODY_TO_PINHOLE)
+    p_sub = pts[np.linspace(0, len(pts) - 1, min(15000, len(pts)), dtype=int)]
+    us, vs = [], []
+    r2_min, r2_max = min_range * min_range, max_range * max_range
+    for pc, Rc in zip(ps, Rs):
+        dp = p_sub - pc
+        r2 = np.sum(dp * dp, axis=1)
+        m = (r2 >= r2_min) & (r2 <= r2_max)
+        if m.sum() < 40:
+            continue
+        pcam = dp[m] @ Rc
+        z = pcam[:, 2]
+        mz = z > min_range
+        if mz.sum() < 40:
+            continue
+        u = np.abs(pcam[mz, 0] / z[mz])
+        v = np.abs(pcam[mz, 1] / z[mz])
+        ok = (u < 2.2) & (v < 1.8)
+        if ok.sum() > 20:
+            us.append(u[ok])
+            vs.append(v[ok])
+    if not us:
+        return default_h, default_v
+    th = float(np.clip(np.percentile(np.concatenate(us), 88), 0.35, 1.35))
+    tv = float(np.clip(np.percentile(np.concatenate(vs), 88), 0.28, 1.05))
+    return float(math.degrees(2.0 * math.atan(th))), float(math.degrees(2.0 * math.atan(tv)))
+
+
 def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam_ra: np.ndarray,
                                       pts_b: np.ndarray, cam_pb: np.ndarray, cam_rb: np.ndarray,
                                       voxel_size: float = 0.08, tau_disagree: float = 0.14,
@@ -492,6 +533,7 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
                                       fov_v_deg: float = 65.0, max_range: float = 14.0,
                                       pose_convention: str = "pinhole",
                                       scale_mode: str = "metric",
+                                      auto_fov: bool = True,
                                       export_pcd_prefix: Path = None):
     """Full Card B V2 pipeline:
       0. Optional Scale-Free Depth Normalization (scale_mode='depth_free'):
@@ -536,9 +578,23 @@ def evaluate_topology_of_disagreement(pts_a: np.ndarray, cam_pa: np.ndarray, cam
     va = voxel_downsample(pts_a, vox_eff)
     vb = voxel_downsample(pts_b, vox_eff)
 
-    # Mutual visibility: points in A that lie inside B's camera frustum, and vice versa!
-    vis_a_in_b = mutual_frustum_mask(va, cam_pb, cam_rb, fov_h_deg, fov_v_deg, max_range=range_eff, pose_convention=pose_convention)
-    vis_b_in_a = mutual_frustum_mask(vb, cam_pa, cam_ra, fov_h_deg, fov_v_deg, max_range=range_eff, pose_convention=pose_convention)
+    # Data-driven interior FOV (zero hardcoded intrinsics; prevents blind-border false ghosts!)
+    if auto_fov:
+        fh_a, fv_a = estimate_observed_fov_deg(
+            va, cam_pa, cam_ra, pose_convention=pose_convention,
+            min_range=0.25 * sr, max_range=range_eff, default_h=fov_h_deg, default_v=fov_v_deg,
+        )
+        fh_b, fv_b = estimate_observed_fov_deg(
+            vb, cam_pb, cam_rb, pose_convention=pose_convention,
+            min_range=0.25 * sr, max_range=range_eff, default_h=fov_h_deg, default_v=fov_v_deg,
+        )
+    else:
+        fh_a, fv_a = fov_h_deg, fov_v_deg
+        fh_b, fv_b = fov_h_deg, fov_v_deg
+
+    # Mutual visibility: points in A that lie inside B's observed camera frustum, and vice versa!
+    vis_a_in_b = mutual_frustum_mask(va, cam_pb, cam_rb, fh_b, fv_b, min_range=0.25 * sr, max_range=range_eff, pose_convention=pose_convention)
+    vis_b_in_a = mutual_frustum_mask(vb, cam_pa, cam_ra, fh_a, fv_a, min_range=0.25 * sr, max_range=range_eff, pose_convention=pose_convention)
     va_mut = va[vis_a_in_b]
     vb_mut = vb[vis_b_in_a]
 

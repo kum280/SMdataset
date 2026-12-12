@@ -338,7 +338,7 @@ def run_experiment_2a_baselines(out_dir: Path):
         if len(loaded) < 2:
             continue
 
-        pose_conv = runner.detect_pose_convention(loaded[0]["p"], loaded[0]["R"], is_metric_hint=is_met)
+        pose_conv = runner.detect_pose_convention(loaded[0]["p"], loaded[0]["R"], is_metric_hint=is_met, pts=loaded[0]["pts"])
         globals_T, _ = merger.build_global_chain(lbl, Path(slam_dir), prim_for_chain, is_metric=is_met)
         per_sub_norm, merged_cloud = stitch_submaps_metric(
             loaded, is_met, pose_conv, voxel_out=0.05, globals_T_override=globals_T
@@ -544,12 +544,15 @@ def _apply_tracking_jump(submap: dict, jump_m: float) -> dict:
             "pts": pts_new, "is_bridge": submap.get("is_bridge", False)}
 
 
-def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: bool = False) -> dict:
-    """Run WeylTopo Card A (Hodge + Wheel) + Card B + Local Baselines (MME/MPV/Thick) on one suite."""
+def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: bool = False,
+                          unified_depth_free: bool = True) -> dict:
+    """Run WeylTopo Card A (Hodge + Sim3 Defect + Wheel) + Card B + Local Baselines (MME/MPV/Thick) on one suite."""
     all_nodes = prim + bridges
     N = len(all_nodes)
     edges, om_list, w_list, R_list = [], [], [], []
     edge_info = {}
+    all_defects = []
+    n_prim = len(prim)
     for i in range(N):
         for j in range(i + 1, N):
             res = cardA.extract_symmetric_weyl_edge(
@@ -557,11 +560,15 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
                 all_nodes[j]["t"], all_nodes[j]["p"], all_nodes[j]["R"],
             )
             if res is not None:
-                edges.append((i, j))
-                om_list.append(res["omega_ij"])
-                w_list.append(res["weight"])
-                R_list.append(res["R_ij"])
-                edge_info[(i, j)] = res
+                all_defects.append(float(res.get("sim3_defect_pct", 0.0)))
+                is_consec = (j == i + 1 and j < n_prim)
+                # Filter severely ill-conditioned non-consecutive short overlaps (R^2 < 0.75) from Hodge Curl
+                if res.get("r2_sim3", 1.0) >= 0.75 or is_consec:
+                    edges.append((i, j))
+                    om_list.append(res["omega_ij"])
+                    w_list.append(res["weight"])
+                    R_list.append(res["R_ij"])
+                    edge_info[(i, j)] = res
 
     triangles = []
     edge_set = set(edges)
@@ -610,12 +617,14 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
         pts_b_in_a = (s_ba * (R_ba @ b["pts"].T).T) + t_ba
         pb_in_a = (s_ba * (R_ba @ b["p"].T).T) + t_ba
         Rb_in_a = np.einsum("ij,njk->nik", R_ba, b["R"])
-        # V2: Monocular uses 100% scale-free median scene depth normalization (no 1.35m floor assumption!)
+        # V2: Unified 100% scale-free median scene depth normalization across ALL SLAMs
+        # (ensures metric RGB-D/LiDAR and monocular SLAMs are evaluated on the exact same dimensionless ruler!)
         rep = cardB.evaluate_topology_of_disagreement(
             a["pts"], a["p"], a["R"],
             pts_b_in_a, pb_in_a, Rb_in_a,
             tau_disagree=0.14, pose_convention=pose_conv,
-            scale_mode="metric" if is_metric else "depth_free",
+            scale_mode="depth_free" if unified_depth_free else ("metric" if is_metric else "depth_free"),
+            auto_fov=True,
         )
         if rep.get("valid"):
             pair_reps.append(rep)
@@ -629,9 +638,10 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
     k_curl = float(hodge.get("K_weyl_curl_pct", 0.0))
     h_harm = float(hodge.get("H_weyl_harm_pct", 0.0))
     k_riem = float(hodge.get("K_riem_curl_rms_deg", 0.0))
+    sim3_def = float(np.mean(all_defects)) if all_defects else 0.0
     diag = cardA.classify_slam_failure_mode(
         k_weyl_curl_pct=k_curl, h_weyl_harm_pct=h_harm, k_riem_deg=k_riem,
-        ghost_ratio_pct=ghost_pct, dynamic_blob_pct=dyn_pct,
+        ghost_ratio_pct=ghost_pct, ghost_auc_pct=ghost_auc_pct, dynamic_blob_pct=dyn_pct,
     )
 
     # Local baselines on merged map (and mean single-submap)
@@ -644,6 +654,7 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
         "K_weyl_curl_pct": round(k_curl, 3),
         "H_weyl_harm_pct": round(h_harm, 3),
         "K_riem_deg": round(k_riem, 3),
+        "sim3_defect_pct": round(sim3_def, 3),
         "wheel_beta_pct": round(float(wheel.get("beta_hat_pct_per_submap", 0.0)), 3),
         "wheel_beta_abs_pct": round(abs(float(wheel.get("beta_hat_pct_per_submap", 0.0))), 3),
         "ghost_sheet_pct": round(ghost_pct, 3),

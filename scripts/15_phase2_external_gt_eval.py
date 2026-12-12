@@ -267,7 +267,7 @@ def evaluate_single_external_run(entry: dict) -> dict:
         raise RuntimeError(f"{seq}/{slam}: need >= 2 overlapping submaps, got {len(prim)}")
 
     pose_conv = entry.get("pose_convention") or runner.detect_pose_convention(
-        prim[0]["p"], prim[0]["R"], is_metric_hint=is_metric
+        prim[0]["p"], prim[0]["R"], is_metric_hint=is_metric, pts=prim[0]["pts"]
     )
 
     # Optional full trajectory for GT evaluation (and as bridge if no bridge exists)
@@ -282,16 +282,21 @@ def evaluate_single_external_run(entry: dict) -> dict:
     # 1) True External GT Error
     gt_eval = evaluate_against_true_gt(est_t, est_p, est_R, gt_t, gt_p, gt_R)
 
-    # 2) WeylTopo V2 (3-Core-Axis: Card A Curl/Harm + Card B Scale-Free Ghost/Filtration/Gap) + Baselines
-    wt = p2base._eval_perturbed_suite(prim, bridges, pose_conv=pose_conv, is_metric=is_metric)
-    # Composite WeylTopo V2 score (Filtration AUC + Weyl Curl + Weyl Harmonic)
-    wt_comp = round(float(wt["ghost_filtration_auc_pct"] + wt["K_weyl_curl_pct"] + wt["H_weyl_harm_pct"]), 3)
+    # 2) WeylTopo V2 (3-Core-Axis: Card A Curl/Harm/Sim3-Defect + Card B Scale-Free Ghost/Filtration/Gap) + Baselines
+    wt = p2base._eval_perturbed_suite(prim, bridges, pose_conv=pose_conv, is_metric=is_metric, unified_depth_free=True)
+    # Balanced Composite WeylTopo V2 score: Card B Filtration AUC + 0.5*(Card A Curl + Harm) + 0.25*Sim3_Defect
+    wt_comp = round(float(
+        wt["ghost_filtration_auc_pct"]
+        + 0.5 * (wt["K_weyl_curl_pct"] + wt["H_weyl_harm_pct"])
+        + 0.25 * wt.get("sim3_defect_pct", 0.0)
+    ), 3)
 
     return {
         "dataset": entry.get("dataset", "external"),
         "sequence": seq,
         "slam": slam,
         "is_metric": is_metric,
+        "pose_convention": pose_conv,
         "num_submaps": len(prim),
         "num_bridges": len(bridges),
         "gt": gt_eval,
@@ -299,6 +304,7 @@ def evaluate_single_external_run(entry: dict) -> dict:
             "K_weyl_curl_pct": wt["K_weyl_curl_pct"],
             "H_weyl_harm_pct": wt["H_weyl_harm_pct"],
             "K_riem_deg": wt["K_riem_deg"],
+            "sim3_defect_pct": wt.get("sim3_defect_pct", 0.0),
             "wheel_beta_abs_pct": wt["wheel_beta_abs_pct"],
             "ghost_sheet_pct": wt["ghost_sheet_pct"],
             "ghost_filtration_auc_pct": wt["ghost_filtration_auc_pct"],
@@ -335,6 +341,7 @@ def summarize_external_gt_correlations(runs: list) -> dict:
         "WeylTopo_V2_Composite": lambda r: r["weyltopo"]["composite_pct"],
         "WeylTopo_CardB_FiltrationAUC": lambda r: r["weyltopo"]["ghost_filtration_auc_pct"],
         "WeylTopo_CardB_Ghost": lambda r: r["weyltopo"]["ghost_sheet_pct"],
+        "WeylTopo_CardA_Sim3Defect": lambda r: r["weyltopo"].get("sim3_defect_pct", 0.0),
         "WeylTopo_CardA_Curl": lambda r: r["weyltopo"]["K_weyl_curl_pct"],
         "Baseline_Merged_MME": lambda r: r["baselines"]["merged_mme"],
         "Baseline_Merged_MPV": lambda r: r["baselines"]["merged_mpv_cm2"],
@@ -364,11 +371,20 @@ def summarize_external_gt_correlations(runs: list) -> dict:
                     if dg * dm > 0:
                         correct += 1
         pair_acc = (correct / total * 100.0) if total > 0 else float("nan")
+        p_ate, p_scale = None, None
+        try:
+            from scipy.stats import spearmanr
+            p_ate = float(spearmanr(gt_ate, vals).pvalue)
+            p_scale = float(spearmanr(gt_scale, vals).pvalue)
+        except Exception:
+            pass
         summary[name] = {
             "rho_vs_ate": round(p2base.spearman_rho(gt_ate, vals), 4),
+            "p_vs_ate": round(p_ate, 5) if p_ate is not None and not math.isnan(p_ate) else None,
             "tau_vs_ate": round(p2base.kendall_tau_b(gt_ate, vals), 4),
             "rho_vs_ate_rel": round(p2base.spearman_rho(gt_ate_rel, vals), 4),
             "rho_vs_gt_scale": round(p2base.spearman_rho(gt_scale, vals), 4),
+            "p_vs_gt_scale": round(p_scale, 5) if p_scale is not None and not math.isnan(p_scale) else None,
             "tau_vs_gt_scale": round(p2base.kendall_tau_b(gt_scale, vals), 4),
             "per_seq_pair_acc_pct": round(pair_acc, 1) if not math.isnan(pair_acc) else None,
             "per_seq_pairs_correct": f"{correct}/{total}",
@@ -390,15 +406,17 @@ def write_external_gt_report(runs: list, stats: dict, out_dir: Path):
         "",
         "## 1. Rank Correlation Against True External GT (Higher is Better)",
         "",
-        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs GT ATE | Kendall $\\tau$ vs GT ATE | Spearman $\\rho$ vs GT Scale Drift | Per-Seq Pairwise Rank Acc |",
+        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs GT ATE ($p$) | Kendall $\\tau$ vs GT ATE | Spearman $\\rho$ vs GT Scale ($p$) | Per-Seq Pairwise Rank Acc |",
         "| :--- | :---: | :---: | :---: | :---: |",
     ]
     for name, m in (stats.get("metrics") or {}).items():
         bold = "**" if name.startswith("WeylTopo") else ""
         acc_s = f"{m['per_seq_pair_acc_pct']:.1f}% ({m['per_seq_pairs_correct']})" if m["per_seq_pair_acc_pct"] is not None else "-"
+        p_a = f" ({m['p_vs_ate']:.4f})" if m.get("p_vs_ate") is not None else ""
+        p_s = f" ({m['p_vs_gt_scale']:.4f})" if m.get("p_vs_gt_scale") is not None else ""
         lines.append(
-            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate']:+.3f}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
-            f"{bold}{m['rho_vs_gt_scale']:+.3f}{bold} | {bold}{acc_s}{bold} |"
+            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate']:+.3f}{p_a}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
+            f"{bold}{m['rho_vs_gt_scale']:+.3f}{p_s}{bold} | {bold}{acc_s}{bold} |"
         )
 
     lines += [
@@ -426,11 +444,12 @@ def _plot_external_gt_scatter(runs: list, stats: dict, out_png: Path):
     gt_ate = [r["gt"]["ate_sim3_rmse_m"] for r in valid]
     m_stats = stats.get("metrics", {})
 
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=160)
+    fig, axes = plt.subplots(1, 4, figsize=(18, 4.6), dpi=160)
     fig.patch.set_facecolor("#0f172a")
     panels = [
-        ("WeylTopo_V2_Composite", [r["weyltopo"]["composite_pct"] for r in valid], "WeylTopo V2 Composite (%)", "#38bdf8"),
-        ("Baseline_Single_MME", [r["baselines"]["single_mme"] for r in valid], "Single-Map MME (lower=better)", "#fbbf24"),
+        ("WeylTopo_CardB_FiltrationAUC", [r["weyltopo"]["ghost_filtration_auc_pct"] for r in valid], "WeylTopo Card B Filtration AUC (%)", "#38bdf8"),
+        ("WeylTopo_V2_Composite", [r["weyltopo"]["composite_pct"] for r in valid], "WeylTopo V2 Composite (%)", "#34d399"),
+        ("Baseline_Merged_MME", [r["baselines"]["merged_mme"] for r in valid], "Merged-Map MME (lower=better)", "#fbbf24"),
         ("Baseline_Single_Thick", [r["baselines"]["single_thick_cm"] for r in valid], "Single-Map SurfThick (cm)", "#f472b6"),
     ]
     for ax, (key, ys, ylabel, col) in zip(axes, panels):
@@ -440,14 +459,16 @@ def _plot_external_gt_scatter(runs: list, stats: dict, out_png: Path):
         ax.yaxis.label.set_color("#e2e8f0")
         ax.title.set_color("#f8fafc")
         ax.grid(True, alpha=0.2, color="#94a3b8")
-        ax.scatter(gt_ate, ys, c=col, s=70, edgecolors="#f8fafc", linewidths=0.8)
+        ax.scatter(gt_ate, ys, c=col, s=65, edgecolors="#f8fafc", linewidths=0.8)
         for x, y, r in zip(gt_ate, ys, valid):
-            ax.annotate(f"{r['sequence']}:{r['slam']}", (x, y), fontsize=6.5, color="#cbd5e1", xytext=(4, 3), textcoords="offset points")
+            short_seq = r["sequence"].replace("tum_", "")
+            ax.annotate(f"{short_seq}:{r['slam'][:5]}", (x, y), fontsize=5.8, color="#cbd5e1", xytext=(3, 2), textcoords="offset points")
         ms = m_stats.get(key, {})
-        ax.set_title(f"{key}\nrho={ms.get('rho_vs_ate', 0):+.3f}, tau={ms.get('tau_vs_ate', 0):+.3f}, Acc={ms.get('per_seq_pair_acc_pct', 0):.0f}%")
+        p_txt = f", p={ms['p_vs_ate']:.4f}" if ms.get("p_vs_ate") is not None else ""
+        ax.set_title(f"{key}\nrho={ms.get('rho_vs_ate', 0):+.3f}{p_txt}, Acc={ms.get('per_seq_pair_acc_pct', 0):.0f}%", fontsize=9.5)
         ax.set_xlabel("True External GT ATE Sim(3) RMSE (m)")
         ax.set_ylabel(ylabel)
-    fig.suptitle("Phase 2C: True External GT Error vs GT-Free Evaluation Metrics", color="#f8fafc", fontsize=12, fontweight="bold")
+    fig.suptitle(f"Phase 2C ({len(valid)} Runs across {stats.get('num_sequences', 0)} TUM MoCap Sequences): True GT ATE vs GT-Free Metrics", color="#f8fafc", fontsize=12, fontweight="bold")
     fig.tight_layout()
     fig.savefig(out_png, facecolor=fig.get_facecolor())
     plt.close(fig)

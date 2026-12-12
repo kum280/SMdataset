@@ -51,6 +51,27 @@ TUM_SEQUENCES = {
         "stride_sec": 12.0,
         "stride": 3,
     },
+    "tum_fr1_plant": {
+        "raw_dir": "rgbd_dataset_freiburg1_plant",
+        "calib": [517.3, 516.5, 318.6, 255.3, 0.2624, -0.9531, -0.0054, 0.0026, 1.1633],
+        "win_sec": 21.0,
+        "stride_sec": 7.0,
+        "stride": 2,
+    },
+    "tum_fr1_floor": {
+        "raw_dir": "rgbd_dataset_freiburg1_floor",
+        "calib": [517.3, 516.5, 318.6, 255.3, 0.2624, -0.9531, -0.0054, 0.0026, 1.1633],
+        "win_sec": 24.0,
+        "stride_sec": 8.0,
+        "stride": 2,
+    },
+    "tum_fr2_desk": {
+        "raw_dir": "rgbd_dataset_freiburg2_desk",
+        "calib": [520.9, 521.0, 325.1, 249.7, 0.2312, -0.7849, -0.0033, -0.0001, 0.9172],
+        "win_sec": 33.0,
+        "stride_sec": 11.0,
+        "stride": 3,
+    },
 }
 
 

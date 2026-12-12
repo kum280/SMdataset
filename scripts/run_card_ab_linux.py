@@ -137,10 +137,27 @@ def discover_submaps_in_dir(slam_dir: Path):
 # =============================================================================
 # 2. Automatic Coordinate-Frame Detection & RANSAC Floor Estimator (Card A)
 # =============================================================================
-def detect_pose_convention(cam_pos: np.ndarray, cam_rot: np.ndarray, is_metric_hint: bool = False) -> str:
+def detect_pose_convention(cam_pos: np.ndarray, cam_rot: np.ndarray, is_metric_hint: bool = False,
+                           pts: np.ndarray = None) -> str:
     """Detect whether trajectory uses OpenCV pinhole (+Z forward, -Y up) or ROS body (+X forward, +Z up).
     Works identically across DROID/MASt3R (+Z forward), FAST-LIVO2/LIO (+X forward), and synthetic Z-up tests!
+    When 3D points `pts` are provided, uses the camera forward-hemisphere point distribution (+Z vs +X),
+    which is 100% immune to sideways camera orbits (e.g., TUM RGB-D desk sequences)!
     """
+    if pts is not None and cam_pos is not None and cam_rot is not None and len(pts) >= 100 and len(cam_pos) >= 2:
+        idx_k = np.linspace(0, len(cam_pos) - 1, min(20, len(cam_pos)), dtype=int)
+        rng = np.random.default_rng(0)
+        sub_pts = pts[rng.choice(len(pts), min(3000, len(pts)), replace=False)]
+        d2 = np.sum((sub_pts[:, None, :] - cam_pos[idx_k][None, :, :]) ** 2, axis=2)
+        nn = idx_k[np.argmin(d2, axis=1)]
+        rel = sub_pts - cam_pos[nn]
+        fx_pos = float(np.mean(np.einsum("ni,ni->n", rel, cam_rot[nn, :, 0]) > 0.0))
+        fz_pos = float(np.mean(np.einsum("ni,ni->n", rel, cam_rot[nn, :, 2]) > 0.0))
+        if fz_pos > 0.80 or fz_pos > max(fx_pos + 0.03, 0.54):
+            return "pinhole"
+        if fx_pos > max(fz_pos + 0.05, 0.55):
+            return "ros_body"
+
     if cam_pos is None or cam_rot is None or len(cam_pos) < 3:
         return "ros_body" if is_metric_hint else "pinhole"
     dp = np.diff(cam_pos, axis=0)

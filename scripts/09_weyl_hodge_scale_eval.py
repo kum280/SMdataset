@@ -176,6 +176,10 @@ def extract_symmetric_weyl_edge(ti, pi, Ri, tj, pj, Rj, trim_sec: float = 1.5, m
 
     s_fwd, R_fwd, _, rmse_fwd = fit_sim3_6dof_closed(pi_q, Ri_q, pj_q, Rj_q)  # i -> j
     s_bwd, R_bwd, _, rmse_bwd = fit_sim3_6dof_closed(pj_q, Rj_q, pi_q, Ri_q)  # j -> i
+    # Exact scale- & rotation-invariant Sim(3) directional determination R^2 = s_fwd * s_bwd in [0, 1]
+    # (1.0 on rigid/clean Sim(3) overlap; drops sharply on degenerate/stationary or locally warped overlaps!)
+    r2_sim3 = float(np.clip(s_fwd * s_bwd, 0.0, 1.0))
+    sim3_defect_pct = float(math.sqrt(max(0.0, 1.0 - r2_sim3)) * 100.0)
     # Symmetric geometric mean guarantees omega_ij = -omega_ji!
     s_sym = math.sqrt(s_fwd / max(s_bwd, 1e-9))
     omega_ij = math.log(max(s_sym, 1e-9))
@@ -183,14 +187,18 @@ def extract_symmetric_weyl_edge(ti, pi, Ri, tj, pj, Rj, trim_sec: float = 1.5, m
     # This matches right-composition in hodge_decompose_weyl: R_ab @ R_bc @ R_ac.T = (Ra Rb^T)(Rb Rc^T)(Rc Ra^T) = I!
     R_mid = R_fwd @ Rotation.from_rotvec(0.5 * Rotation.from_matrix(R_fwd.T @ R_bwd.T).as_rotvec()).as_matrix()
     R_ji = R_mid.T
-    path_len = float(np.sum(np.linalg.norm(np.diff(pi_q, axis=0), axis=1)))
-    rmse_norm = 0.5 * (rmse_fwd + rmse_bwd) / max(path_len, 1.0)
-    weight = float(np.clip(1.0 / max(rmse_norm * 20.0, 0.25), 0.1, 4.0))
+    # Scale-free normalized RMSE using each trajectory's own RMS spatial spread
+    sp_i = float(np.sqrt(np.mean(np.sum((pi_q - pi_q.mean(axis=0)) ** 2, axis=1))))
+    sp_j = float(np.sqrt(np.mean(np.sum((pj_q - pj_q.mean(axis=0)) ** 2, axis=1))))
+    rmse_norm = 0.5 * (rmse_bwd / max(sp_i, 1e-4) + rmse_fwd / max(sp_j, 1e-4))
+    weight = float(np.clip((r2_sim3 ** 2) / max(rmse_norm * 10.0, 0.25), 0.05, 4.0))
     return {
         "omega_ij": omega_ij,
         "s_sym": s_sym,
         "R_ij": R_ji,
         "weight": weight,
+        "r2_sim3": r2_sim3,
+        "sim3_defect_pct": sim3_defect_pct,
         "overlap_sec": float(t1 - t0),
         "rmse_fwd": rmse_fwd,
         "rmse_bwd": rmse_bwd,
@@ -441,21 +449,23 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
                                k_riem_deg: float = 0.0,
                                ghost_ratio_pct: float = 0.0,
                                dynamic_blob_pct: float = 0.0,
-                               curl_thr: float = 1.5,
+                               ghost_auc_pct: float = None,
+                               curl_thr: float = 1.8,
                                harm_thr: float = 2.0,
-                               riem_thr_deg: float = 1.5,
-                               ghost_thr: float = 5.0,
+                               riem_thr_deg: float = 2.0,
+                               ghost_thr: float = 7.0,
                                dyn_thr: float = 1.0) -> dict:
     """Official WeylTopo V2 3-Core-Axis Failure Diagnosis Taxonomy (2x2 Matrix):
-      Core 1 (Card B Local 3D)    : ghost_ratio_pct
+      Core 1 (Card B Local 3D)    : ghost_auc_pct (preferred multi-threshold AUC) or ghost_ratio_pct
       Core 2 (Card A Local Gauge) : k_weyl_curl_pct & k_riem_deg (early-warning)
       Core 3 (Card A Global Loop) : h_weyl_harm_pct
       Dynamic Filter Report       : dynamic_blob_pct (excluded from failure!)
     """
+    b_val = float(ghost_auc_pct) if ghost_auc_pct is not None else float(ghost_ratio_pct)
     a_curl_high = (k_weyl_curl_pct >= curl_thr) or (k_riem_deg >= riem_thr_deg)
     a_harm_high = h_weyl_harm_pct >= harm_thr
     a_high = a_curl_high or a_harm_high
-    b_high = ghost_ratio_pct >= ghost_thr
+    b_high = b_val >= ghost_thr
     dyn_high = dynamic_blob_pct >= dyn_thr
 
     if (not a_high) and (not b_high):
@@ -466,7 +476,7 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
         severity = "WARNING"
     elif (not a_high) and b_high:
         mode = "Local_Structural_Tear"
-        severity = "MODERATE" if ghost_ratio_pct < 15.0 else "SEVERE"
+        severity = "MODERATE" if b_val < 15.0 else "SEVERE"
     else:
         mode = "Severe_Collapse"
         severity = "SEVERE"

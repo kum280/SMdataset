@@ -192,7 +192,10 @@ def main():
     retriever = load_retriever(model, device=device)
 
     with mp.Manager() as manager:
-        for seq_name in ["tum_fr1_room", "tum_fr3_long_office", "tum_fr2_large_no_loop"]:
+        for seq_name in [
+            "tum_fr1_room", "tum_fr3_long_office", "tum_fr2_large_no_loop",
+            "tum_fr1_plant", "tum_fr1_floor", "tum_fr2_desk",
+        ]:
             plan_p = BENCH_ROOT / seq_name / "plan.json"
             if not plan_p.exists():
                 print(f"[SKIP] Missing plan: {plan_p}")
