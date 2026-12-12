@@ -140,36 +140,54 @@ def evaluate_against_true_gt(est_t: np.ndarray, est_p: np.ndarray, est_R: np.nda
 
     n_q = max(50, min(2000, int((t1 - t0) * 10)))
     tq = np.linspace(t0, t1, n_q)
+    # Exclude timestamps inside MoCap/Vicon GT dropout gaps (e.g. TUM fr2_large_no_loop 90s gap!)
+    # Standard TUM associate.py rule: only evaluate where nearest actual GT pose is within <= 0.15s!
+    gt_idx = np.clip(np.searchsorted(gt_t, tq), 0, len(gt_t) - 1)
+    gt_idx_prev = np.clip(gt_idx - 1, 0, len(gt_t) - 1)
+    dt_gt = np.minimum(np.abs(gt_t[gt_idx] - tq), np.abs(gt_t[gt_idx_prev] - tq))
+    valid_q = dt_gt <= 0.15
+    tq = tq[valid_q]
+    n_q = len(tq)
+    if n_q < 25:
+        return {"valid": False, "reason": "insufficient valid GT timestamps outside dropout gaps"}
+
     pe, Re = cardA.interpolate_traj(est_t, est_p, est_R, tq)
     pg, Rg = cardA.interpolate_traj(gt_t, gt_p, gt_R, tq)
 
     s_sim, R_sim, t_sim, ate_sim3, errs_sim = _umeyama_align(pe, pg, with_scale=True)
     _, _, _, ate_se3, _ = _umeyama_align(pe, pg, with_scale=False)
 
-    # Local scale drift across K equal-time trajectory segments
+    # Local scale drift across K equal-count valid segments (ignoring step jumps across GT dropout gaps!)
+    dt_step_arr = np.diff(tq)
+    step_ok = dt_step_arr <= 0.5
     seg_log_s = []
     edges = np.linspace(0, n_q, num_scale_windows + 1, dtype=int)
     for k in range(num_scale_windows):
         a, b = edges[k], edges[k + 1]
         if b - a < 8:
             continue
-        len_e = float(np.sum(np.linalg.norm(np.diff(pe[a:b], axis=0), axis=1)))
-        len_g = float(np.sum(np.linalg.norm(np.diff(pg[a:b], axis=0), axis=1)))
+        m_ok = step_ok[a:b - 1]
+        if m_ok.sum() < 5:
+            continue
+        len_e = float(np.sum(np.linalg.norm(np.diff(pe[a:b], axis=0)[m_ok], axis=1)))
+        len_g = float(np.sum(np.linalg.norm(np.diff(pg[a:b], axis=0)[m_ok], axis=1)))
         if len_e > 1e-4 and len_g > 0.3:
             seg_log_s.append(math.log(len_e / len_g))
     gt_scale_drift_pct = float(np.std(seg_log_s) * 100.0) if len(seg_log_s) >= 2 else 0.0
 
-    # Relative rotation error over ~5s lag
-    dt_step = (t1 - t0) / max(n_q - 1, 1)
-    lag = max(1, int(round(5.0 / max(dt_step, 1e-3))))
+    # Relative rotation error over ~5s continuous lag (never crossing a GT dropout gap)
+    dt_med = float(np.median(dt_step_arr[step_ok])) if step_ok.any() else 0.1
+    lag = max(1, int(round(5.0 / max(dt_med, 1e-3))))
     rpe_angs = []
     if lag < n_q - 2:
         for i in range(0, n_q - lag, max(1, lag // 2)):
+            if tq[i + lag] - tq[i] > 8.0:
+                continue
             dRe = Re[i].T @ Re[i + lag]
             dRg = Rg[i].T @ Rg[i + lag]
             rpe_angs.append(cardA.rot_angle_deg(dRe.T @ dRg))
     gt_rpe_rot_deg = float(np.sqrt(np.mean(np.square(rpe_angs)))) if rpe_angs else 0.0
-    gt_path_len_m = float(np.sum(np.linalg.norm(np.diff(pg, axis=0), axis=1)))
+    gt_path_len_m = float(np.sum(np.linalg.norm(np.diff(pg, axis=0)[step_ok], axis=1))) if step_ok.any() else 0.0
 
     return {
         "valid": True,
