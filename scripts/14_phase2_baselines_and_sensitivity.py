@@ -214,7 +214,7 @@ def compute_local_gtfree_baselines(pts: np.ndarray, radius: float = 0.30,
 
 
 def stitch_submaps_metric(prim: list, is_metric: bool, pose_conv: str,
-                          voxel_out: float = 0.05) -> tuple:
+                          voxel_out: float = 0.05, globals_T_override: list = None) -> tuple:
     """Metric-scale-normalize each submap and build an open-loop merged cloud.
     Returns (list_of_metric_submap_clouds, merged_metric_cloud).
     """
@@ -231,15 +231,18 @@ def stitch_submaps_metric(prim: list, is_metric: bool, pose_conv: str,
         s_norms.append(s_n)
         per_sub_norm.append(x["pts"] * s_n)
 
-    # Open-loop trajectory chain into sub00's frame (same as Card B full visualization)
-    globals_T = [(1.0, np.eye(3, dtype=np.float64), np.zeros(3, dtype=np.float64))]
-    for k in range(len(prim) - 1):
-        a, b = prim[k], prim[k + 1]
-        stp = merger.fit_pair_transform(b["t"], b["p"], b["R"], a["t"], a["p"], a["R"],
-                                        is_metric=is_metric, trim=1.0)
-        if stp is None:
-            stp = (1.0, np.eye(3, dtype=np.float64), np.zeros(3, dtype=np.float64))
-        globals_T.append(merger.compose(*globals_T[-1], *stp))
+    if globals_T_override is not None and len(globals_T_override) == len(prim):
+        globals_T = globals_T_override
+    else:
+        # Open-loop trajectory chain into sub00's frame (same as Card B full visualization)
+        globals_T = [(1.0, np.eye(3, dtype=np.float64), np.zeros(3, dtype=np.float64))]
+        for k in range(len(prim) - 1):
+            a, b = prim[k], prim[k + 1]
+            stp = merger.fit_pair_transform(b["t"], b["p"], b["R"], a["t"], a["p"], a["R"],
+                                            is_metric=is_metric, trim=1.0)
+            if stp is None:
+                stp = (1.0, np.eye(3, dtype=np.float64), np.zeros(3, dtype=np.float64))
+            globals_T.append(merger.compose(*globals_T[-1], *stp))
 
     s0 = s_norms[0]
     chunks = []
@@ -268,11 +271,11 @@ def _discover_all_6_linux_targets():
                 continue
             is_met = any(k in lbl.lower() for k in ["fast", "fl2", "lio"])
             prim_d, _ = runner.discover_submaps_in_dir(sd)
-            specs = [{"id": e["id"], "dir": e["dir"]} for e in prim_d if e["pcd"] and e["traj"]]
+            specs = [{"id": e["id"], "dir": e["pcd"].parent} for e in prim_d if e["pcd"] and e["traj"]]
             if len(specs) >= 2:
                 scene = lbl.rsplit("_", 1)[0]
                 slam = lbl.rsplit("_", 1)[-1]
-                targets.append((scene, slam, lbl, is_met, specs, r))
+                targets.append((scene, slam, lbl, is_met, specs, r, sd))
 
     # 5) library1 (5Hz)
     lib_json = REPO_RESULTS / "card_ab_library1" / "card_ab_report.json"
@@ -287,7 +290,7 @@ def _discover_all_6_linux_targets():
             if subroot.exists():
                 specs = [{"id": f"p{k}", "dir": subroot / f"p{k}"} for k in range(5) if (subroot / f"p{k}").exists()]
                 if len(specs) >= 2:
-                    targets.append(("library1", lbl.replace("library1_", ""), lbl, is_met, specs, reps.get(lbl)))
+                    targets.append(("library1", lbl.replace("library1_", ""), lbl, is_met, specs, reps.get(lbl), subroot))
 
     # 6) seoul_1 (339m)
     s1_json = REPO_RESULTS / "card_ab_seoul1" / "card_ab_report.json"
@@ -302,7 +305,7 @@ def _discover_all_6_linux_targets():
             if subroot.exists():
                 specs = [{"id": f"sub0{k}", "dir": subroot / f"sub0{k}"} for k in range(10) if (subroot / f"sub0{k}").exists()]
                 if len(specs) >= 2:
-                    targets.append(("seoul_1", lbl.replace("seoul_1_", ""), lbl, is_met, specs, reps.get(lbl)))
+                    targets.append(("seoul_1", lbl.replace("seoul_1_", ""), lbl, is_met, specs, reps.get(lbl), subroot))
     return targets
 
 
@@ -316,9 +319,10 @@ def run_experiment_2a_baselines(out_dir: Path):
         return []
 
     rows = []
-    for scene, slam, lbl, is_met, specs, existing_rep in targets:
+    for scene, slam, lbl, is_met, specs, existing_rep, slam_dir in targets:
         print(f"  Evaluating baselines for [{lbl}] ({len(specs)} submaps)...", flush=True)
         loaded = []
+        prim_for_chain = []
         for sp in specs:
             d = Path(sp["dir"])
             tr = runner.find_first(d, runner.TRAJ_CANDIDATES, "*pose*.txt") or runner.find_first(d, [], "*traj*.txt")
@@ -330,11 +334,15 @@ def run_experiment_2a_baselines(out_dir: Path):
             if is_met and len(pts) > 250000:
                 pts = cardB.voxel_downsample(pts, 0.04)
             loaded.append({"id": sp["id"], "t": t, "p": p, "R": R, "pts": pts})
+            prim_for_chain.append({"id": sp["id"], "traj": tr, "pcd": pc})
         if len(loaded) < 2:
             continue
 
         pose_conv = runner.detect_pose_convention(loaded[0]["p"], loaded[0]["R"], is_metric_hint=is_met)
-        per_sub_norm, merged_cloud = stitch_submaps_metric(loaded, is_met, pose_conv, voxel_out=0.05)
+        globals_T, _ = merger.build_global_chain(lbl, Path(slam_dir), prim_for_chain, is_metric=is_met)
+        per_sub_norm, merged_cloud = stitch_submaps_metric(
+            loaded, is_met, pose_conv, voxel_out=0.05, globals_T_override=globals_T
+        )
 
         # 1) Single-submap mean (how local metrics behave on individual maps without overlap)
         sub_stats = [compute_local_gtfree_baselines(c, radius=0.30, voxel_size=0.05, max_samples=4000)
