@@ -311,13 +311,26 @@ def hodge_decompose_weyl(num_nodes: int, edges: list, triangles: list,
 
     # Discrete Riemann Rotation Curvature on 2-simplices: ||log(R_ij R_jk R_ik^T)||
     riem_tri_deg = []
+    tri_weights = []
     if R_edges is not None and len(valid_tris) > 0:
-        for (a, b, c) in valid_tris:
-            R_ab = R_edges[edge_idx[(a, b)]]
-            R_bc = R_edges[edge_idx[(b, c)]]
-            R_ac = R_edges[edge_idx[(a, c)]]
-            R_loop = R_ab @ R_bc @ R_ac.T
-            riem_tri_deg.append(rot_angle_deg(R_loop))
+        for t_id, (a, b, c) in enumerate(valid_tris):
+            e_ab, e_bc, e_ac = edge_idx[(a, b)], edge_idx[(b, c)], edge_idx[(a, c)]
+            R_loop = R_edges[e_ab] @ R_edges[e_bc] @ R_edges[e_ac].T
+            ang = rot_angle_deg(R_loop)
+            riem_tri_deg.append(ang)
+            w_tri = float(min(w[e_ab], w[e_bc], w[e_ac]))
+            tri_weights.append(w_tri)
+            tri_curvatures[t_id]["riem_deg"] = round(float(ang), 3)
+            tri_curvatures[t_id]["tri_weight"] = round(w_tri, 3)
+
+    if riem_tri_deg:
+        r_arr = np.asarray(riem_tri_deg, dtype=np.float64)
+        tw_arr = np.asarray(tri_weights, dtype=np.float64)
+        k_riem_rms = float(np.sqrt(np.mean(r_arr ** 2)))
+        k_riem_wrms = float(np.sqrt(np.sum(tw_arr * (r_arr ** 2)) / max(float(np.sum(tw_arr)), 1e-12)))
+        k_riem_max = float(np.max(r_arr))
+    else:
+        k_riem_rms = k_riem_wrms = k_riem_max = 0.0
 
     return {
         "topology": {"V": num_nodes, "E": E, "F_triangles": len(valid_tris), "beta_0": beta_0, "beta_1_loops": beta_1},
@@ -325,8 +338,9 @@ def hodge_decompose_weyl(num_nodes: int, edges: list, triangles: list,
         "H_weyl_harm_pct": H_weyl_harm_pct,
         "total_obstruction_pct": total_non_exact_pct,
         "exact_gauge_pct": exact_gauge_pct,
-        "K_riem_curl_rms_deg": float(np.sqrt(np.mean(np.square(riem_tri_deg)))) if riem_tri_deg else 0.0,
-        "K_riem_curl_max_deg": float(np.max(riem_tri_deg)) if riem_tri_deg else 0.0,
+        "K_riem_curl_rms_deg": k_riem_rms,
+        "K_riem_curl_wrms_deg": k_riem_wrms,
+        "K_riem_curl_max_deg": k_riem_max,
         "orthogonality_check_max": max(orth_ec, orth_eh, orth_ch),
         "phi_gauge": phi_star.tolist(),
         "omega_exact": omega_exact.tolist(),
@@ -450,36 +464,50 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
                                ghost_ratio_pct: float = 0.0,
                                dynamic_blob_pct: float = 0.0,
                                ghost_auc_pct: float = None,
-                               curl_thr: float = 1.8,
-                               harm_thr: float = 2.0,
+                               curl_thr: float = 2.0,
+                               harm_thr: float = 2.5,
                                riem_thr_deg: float = 2.0,
-                               ghost_thr: float = 7.0,
+                               ghost_elev_thr: float = 6.0,
+                               ghost_severe_thr: float = 15.0,
                                dyn_thr: float = 1.0) -> dict:
-    """Official WeylTopo V2 3-Core-Axis Failure Diagnosis Taxonomy (2x2 Matrix):
-      Core 1 (Card B Local 3D)    : ghost_auc_pct (preferred multi-threshold AUC) or ghost_ratio_pct
+    """Official WeylTopo V2.2 3-Core-Axis Failure Diagnosis Taxonomy:
+      Core 1 (Card B Local 3D)    : ghost_auc_pct / ghost_ratio_pct
       Core 2 (Card A Local Gauge) : k_weyl_curl_pct & k_riem_deg (early-warning)
       Core 3 (Card A Global Loop) : h_weyl_harm_pct
       Dynamic Filter Report       : dynamic_blob_pct (excluded from failure!)
+    Calibrated 3-tier severity (OK / ELEVATED / SEVERE) so close-range jitter (~7-10%)
+    is reported as Moderate/Elevated rather than falsely triggering Severe_Collapse!
     """
     b_val = float(ghost_auc_pct) if ghost_auc_pct is not None else float(ghost_ratio_pct)
     a_curl_high = (k_weyl_curl_pct >= curl_thr) or (k_riem_deg >= riem_thr_deg)
     a_harm_high = h_weyl_harm_pct >= harm_thr
     a_high = a_curl_high or a_harm_high
-    b_high = b_val >= ghost_thr
+    a_severe = (k_weyl_curl_pct >= 2.5 * curl_thr) or (h_weyl_harm_pct >= 2.5 * harm_thr) or (k_riem_deg >= 2.5 * riem_thr_deg)
+    b_elev = b_val >= ghost_elev_thr
+    b_severe = (b_val >= ghost_severe_thr) or (ghost_ratio_pct >= ghost_severe_thr)
     dyn_high = dynamic_blob_pct >= dyn_thr
 
-    if (not a_high) and (not b_high):
+    if (not a_high) and (not b_elev):
         mode = "Healthy_Dynamic_Scene" if dyn_high else "Healthy"
         severity = "OK"
-    elif a_high and (not b_high):
-        mode = "Global_Loop_Drift" if (a_harm_high and not a_curl_high) else "Early_Smooth_Drift"
-        severity = "WARNING"
-    elif (not a_high) and b_high:
-        mode = "Local_Structural_Tear"
-        severity = "MODERATE" if b_val < 15.0 else "SEVERE"
-    else:
+    elif b_severe and a_high:
         mode = "Severe_Collapse"
         severity = "SEVERE"
+    elif b_severe:
+        mode = "Severe_Structural_Tear"
+        severity = "SEVERE"
+    elif a_severe and b_elev:
+        mode = "Severe_Collapse"
+        severity = "SEVERE"
+    elif a_high and (not b_elev):
+        mode = "Global_Loop_Drift" if (a_harm_high and not a_curl_high) else "Early_Smooth_Drift"
+        severity = "ELEVATED"
+    elif (not a_high) and b_elev:
+        mode = "Moderate_Structural_Drift"
+        severity = "ELEVATED"
+    else:
+        mode = "Moderate_Combined_Drift"
+        severity = "ELEVATED"
 
     return {
         "failure_mode": mode,
@@ -487,7 +515,8 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
         "flags": {
             "card_a_curl_elevated": bool(a_curl_high),
             "card_a_harm_elevated": bool(a_harm_high),
-            "card_b_ghost_elevated": bool(b_high),
+            "card_b_ghost_elevated": bool(b_elev),
+            "card_b_ghost_severe": bool(b_severe),
             "dynamic_scene_detected": bool(dyn_high),
         },
     }

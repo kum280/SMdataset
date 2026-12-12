@@ -637,7 +637,7 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
 
     k_curl = float(hodge.get("K_weyl_curl_pct", 0.0))
     h_harm = float(hodge.get("H_weyl_harm_pct", 0.0))
-    k_riem = float(hodge.get("K_riem_curl_rms_deg", 0.0))
+    k_riem = float(hodge.get("K_riem_curl_wrms_deg", hodge.get("K_riem_curl_rms_deg", 0.0)))
     sim3_def = float(np.mean(all_defects)) if all_defects else 0.0
     diag = cardA.classify_slam_failure_mode(
         k_weyl_curl_pct=k_curl, h_weyl_harm_pct=h_harm, k_riem_deg=k_riem,

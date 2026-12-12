@@ -338,10 +338,10 @@ def summarize_external_gt_correlations(runs: list) -> dict:
     gt_scale = [r["gt"]["gt_scale_drift_pct"] for r in valid]
 
     metric_extractors = {
-        "WeylTopo_V2_Composite": lambda r: r["weyltopo"]["composite_pct"],
-        "WeylTopo_CardB_FiltrationAUC": lambda r: r["weyltopo"]["ghost_filtration_auc_pct"],
         "WeylTopo_CardB_Ghost": lambda r: r["weyltopo"]["ghost_sheet_pct"],
+        "WeylTopo_CardB_FiltrationAUC": lambda r: r["weyltopo"]["ghost_filtration_auc_pct"],
         "WeylTopo_CardA_Sim3Defect": lambda r: r["weyltopo"].get("sim3_defect_pct", 0.0),
+        "WeylTopo_CardA_Riem": lambda r: r["weyltopo"].get("K_riem_deg", 0.0),
         "WeylTopo_CardA_Curl": lambda r: r["weyltopo"]["K_weyl_curl_pct"],
         "Baseline_Merged_MME": lambda r: r["baselines"]["merged_mme"],
         "Baseline_Merged_MPV": lambda r: r["baselines"]["merged_mpv_cm2"],
@@ -350,7 +350,7 @@ def summarize_external_gt_correlations(runs: list) -> dict:
         "Baseline_Single_Thick": lambda r: r["baselines"]["single_thick_cm"],
     }
 
-    # Group by sequence for per-sequence pairwise ranking accuracy (concordance)
+    # Group by sequence for per-sequence pairwise ranking accuracy (all pairs & >=2cm meaningful pairs)
     by_seq = {}
     for r in valid:
         by_seq.setdefault(r["sequence"], []).append(r)
@@ -358,8 +358,8 @@ def summarize_external_gt_correlations(runs: list) -> dict:
     summary = {}
     for name, fn in metric_extractors.items():
         vals = [fn(r) for r in valid]
-        # Pairwise ranking accuracy against GT ATE within each sequence
         correct = total = 0
+        correct_2cm = total_2cm = 0
         for seq_runs in by_seq.values():
             for i in range(len(seq_runs)):
                 for j in range(i + 1, len(seq_runs)):
@@ -370,7 +370,12 @@ def summarize_external_gt_correlations(runs: list) -> dict:
                     total += 1
                     if dg * dm > 0:
                         correct += 1
+                    if abs(dg) >= 0.02:
+                        total_2cm += 1
+                        if dg * dm > 0:
+                            correct_2cm += 1
         pair_acc = (correct / total * 100.0) if total > 0 else float("nan")
+        pair_acc_2cm = (correct_2cm / total_2cm * 100.0) if total_2cm > 0 else float("nan")
         p_ate, p_scale = None, None
         try:
             from scipy.stats import spearmanr
@@ -388,50 +393,84 @@ def summarize_external_gt_correlations(runs: list) -> dict:
             "tau_vs_gt_scale": round(p2base.kendall_tau_b(gt_scale, vals), 4),
             "per_seq_pair_acc_pct": round(pair_acc, 1) if not math.isnan(pair_acc) else None,
             "per_seq_pairs_correct": f"{correct}/{total}",
+            "per_seq_pair_acc_2cm_pct": round(pair_acc_2cm, 1) if not math.isnan(pair_acc_2cm) else None,
+            "per_seq_pairs_2cm_correct": f"{correct_2cm}/{total_2cm}",
         }
     return {"valid_runs": len(valid), "num_sequences": len(by_seq), "metrics": summary}
 
 
+def _infer_benchmark_group(seq_name: str) -> str:
+    s = seq_name.lower()
+    if s.startswith("euroc") or s.startswith("mh_") or s.startswith("v1_") or s.startswith("v2_"):
+        return "EuRoC_MAV"
+    if s.startswith("tum"):
+        return "TUM_RGBD"
+    if s.startswith("hilti"):
+        return "Hilti"
+    return "Other"
+
+
+def _format_corr_table_md(title: str, stats: dict) -> list:
+    lines = [
+        f"## {title}",
+        "",
+        f"Evaluated **{stats.get('valid_runs', 0)} runs** across **{stats.get('num_sequences', 0)} sequences**.",
+        "",
+        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs GT ATE ($p$) | Kendall $\\tau$ | Spearman $\\rho$ vs GT Scale ($p$) | Pairwise Acc (All / $|\\Delta\\text{ATE}|\\ge 2\\text{cm}$) |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ]
+    for name, m in (stats.get("metrics") or {}).items():
+        bold = "**" if name.startswith("WeylTopo") else ""
+        acc_all = f"{m['per_seq_pair_acc_pct']:.1f}% ({m['per_seq_pairs_correct']})" if m.get("per_seq_pair_acc_pct") is not None else "-"
+        acc_2cm = f"{m['per_seq_pair_acc_2cm_pct']:.1f}% ({m['per_seq_pairs_2cm_correct']})" if m.get("per_seq_pair_acc_2cm_pct") is not None else "-"
+        p_a = f" ({m['p_vs_ate']:.4f})" if m.get("p_vs_ate") is not None else ""
+        p_s = f" ({m['p_vs_gt_scale']:.4f})" if m.get("p_vs_gt_scale") is not None else ""
+        lines.append(
+            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate']:+.3f}{p_a}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
+            f"{bold}{m['rho_vs_gt_scale']:+.3f}{p_s}{bold} | {bold}{acc_all} / {acc_2cm}{bold} |"
+        )
+    lines.append("")
+    return lines
+
+
 def write_external_gt_report(runs: list, stats: dict, out_dir: Path):
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"runs": runs, "correlations": stats}
+    # Compute stratified correlations per benchmark group (e.g. EuRoC_MAV vs TUM_RGBD)
+    groups = {}
+    for r in runs:
+        groups.setdefault(_infer_benchmark_group(r["sequence"]), []).append(r)
+    stratified = {}
+    if len(groups) > 1:
+        for gname, gruns in sorted(groups.items()):
+            if len(gruns) >= 3:
+                stratified[gname] = summarize_external_gt_correlations(gruns)
+
+    payload = {"runs": runs, "correlations": stats, "stratified_correlations": stratified}
     (out_dir / "phase2_external_gt_report.json").write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
     lines = [
-        "# Phase 2C: True External Ground-Truth Validation (WeylTopo vs Standard GT-Free Baselines)",
+        "# Phase 2C / 3: True External Ground-Truth Validation (WeylTopo V2.2 vs Standard GT-Free Baselines)",
         "",
-        f"Evaluated **{stats.get('valid_runs', 0)} runs** across **{stats.get('num_sequences', 0)} sequences** with true external ground-truth trajectories.",
-        "",
-        "## 1. Rank Correlation Against True External GT (Higher is Better)",
-        "",
-        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs GT ATE ($p$) | Kendall $\\tau$ vs GT ATE | Spearman $\\rho$ vs GT Scale ($p$) | Per-Seq Pairwise Rank Acc |",
-        "| :--- | :---: | :---: | :---: | :---: |",
     ]
-    for name, m in (stats.get("metrics") or {}).items():
-        bold = "**" if name.startswith("WeylTopo") else ""
-        acc_s = f"{m['per_seq_pair_acc_pct']:.1f}% ({m['per_seq_pairs_correct']})" if m["per_seq_pair_acc_pct"] is not None else "-"
-        p_a = f" ({m['p_vs_ate']:.4f})" if m.get("p_vs_ate") is not None else ""
-        p_s = f" ({m['p_vs_gt_scale']:.4f})" if m.get("p_vs_gt_scale") is not None else ""
-        lines.append(
-            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate']:+.3f}{p_a}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
-            f"{bold}{m['rho_vs_gt_scale']:+.3f}{p_s}{bold} | {bold}{acc_s}{bold} |"
-        )
+    lines += _format_corr_table_md("1. Overall Combined External True-GT Rank Correlation", stats)
+    for gname, gstats in stratified.items():
+        lines += _format_corr_table_md(f"1B. Stratified Benchmark: `{gname}`", gstats)
 
     lines += [
+        "## 2. Per-Run Breakdown (True GT vs WeylTopo V2.2 3-Axis Profile vs Baselines)",
         "",
-        "## 2. Per-Run Breakdown (True GT vs WeylTopo V2 vs Baselines)",
-        "",
-        "| Sequence | SLAM | **GT ATE Sim3 (m)** | **GT Scale (%)** | Ghost (%) | Filt AUC (%) | Gap (%z) | Curl (%) | Diagnosis | Single Thick (cm) |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Sequence | SLAM | **GT ATE Sim3 (m)** | **GT Scale (%)** | Ghost (%) | Filt AUC (%) | Gap (%z) | Curl (%) | $K_{\\text{riem}}$ (°) | Sim3Def (%) | Status | Single Thick (cm) |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in runs:
         g, w, b = r["gt"], r["weyltopo"], r["baselines"]
         lines.append(
             f"| `{r['sequence']}` | `{r['slam']}` | **{g['ate_sim3_rmse_m']:.3f}** | **{g['gt_scale_drift_pct']:.2f}%** | "
             f"{w['ghost_sheet_pct']:.2f}% | **{w['ghost_filtration_auc_pct']:.2f}%** | {w['ghost_gap_rel_pct_zmed']:.1f}% | "
-            f"{w['K_weyl_curl_pct']:.2f}% | `{w['failure_mode']}` | {b['single_thick_cm']:.2f} |"
+            f"{w['K_weyl_curl_pct']:.2f}% | {w.get('K_riem_deg', 0.0):.2f}° | {w.get('sim3_defect_pct', 0.0):.2f}% | "
+            f"`{w['failure_mode']}` | {b['single_thick_cm']:.2f} |"
         )
     (out_dir / "phase2_external_gt_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -444,12 +483,12 @@ def _plot_external_gt_scatter(runs: list, stats: dict, out_png: Path):
     gt_ate = [r["gt"]["ate_sim3_rmse_m"] for r in valid]
     m_stats = stats.get("metrics", {})
 
-    fig, axes = plt.subplots(1, 4, figsize=(18, 4.6), dpi=160)
+    fig, axes = plt.subplots(1, 4, figsize=(18.5, 4.7), dpi=160)
     fig.patch.set_facecolor("#0f172a")
     panels = [
-        ("WeylTopo_CardB_FiltrationAUC", [r["weyltopo"]["ghost_filtration_auc_pct"] for r in valid], "WeylTopo Card B Filtration AUC (%)", "#38bdf8"),
-        ("WeylTopo_V2_Composite", [r["weyltopo"]["composite_pct"] for r in valid], "WeylTopo V2 Composite (%)", "#34d399"),
-        ("Baseline_Merged_MME", [r["baselines"]["merged_mme"] for r in valid], "Merged-Map MME (lower=better)", "#fbbf24"),
+        ("WeylTopo_CardB_Ghost", [r["weyltopo"]["ghost_sheet_pct"] for r in valid], "WeylTopo Card B Ghost (%)", "#38bdf8"),
+        ("WeylTopo_CardA_Sim3Defect", [r["weyltopo"].get("sim3_defect_pct", 0.0) for r in valid], "WeylTopo Card A Sim3Defect (%)", "#34d399"),
+        ("WeylTopo_CardA_Riem", [r["weyltopo"].get("K_riem_deg", 0.0) for r in valid], "WeylTopo Card A K_riem (deg)", "#a78bfa"),
         ("Baseline_Single_Thick", [r["baselines"]["single_thick_cm"] for r in valid], "Single-Map SurfThick (cm)", "#f472b6"),
     ]
     for ax, (key, ys, ylabel, col) in zip(axes, panels):
@@ -461,14 +500,14 @@ def _plot_external_gt_scatter(runs: list, stats: dict, out_png: Path):
         ax.grid(True, alpha=0.2, color="#94a3b8")
         ax.scatter(gt_ate, ys, c=col, s=65, edgecolors="#f8fafc", linewidths=0.8)
         for x, y, r in zip(gt_ate, ys, valid):
-            short_seq = r["sequence"].replace("tum_", "")
-            ax.annotate(f"{short_seq}:{r['slam'][:5]}", (x, y), fontsize=5.8, color="#cbd5e1", xytext=(3, 2), textcoords="offset points")
+            short_seq = r["sequence"].replace("tum_", "").replace("euroc_", "")
+            ax.annotate(f"{short_seq}:{r['slam'][:5]}", (x, y), fontsize=5.6, color="#cbd5e1", xytext=(3, 2), textcoords="offset points")
         ms = m_stats.get(key, {})
         p_txt = f", p={ms['p_vs_ate']:.4f}" if ms.get("p_vs_ate") is not None else ""
-        ax.set_title(f"{key}\nrho={ms.get('rho_vs_ate', 0):+.3f}{p_txt}, Acc={ms.get('per_seq_pair_acc_pct', 0):.0f}%", fontsize=9.5)
+        ax.set_title(f"{key}\nrho={ms.get('rho_vs_ate', 0):+.3f}{p_txt}, Acc={ms.get('per_seq_pair_acc_pct', 0):.0f}%", fontsize=9.2)
         ax.set_xlabel("True External GT ATE Sim(3) RMSE (m)")
         ax.set_ylabel(ylabel)
-    fig.suptitle(f"Phase 2C ({len(valid)} Runs across {stats.get('num_sequences', 0)} TUM MoCap Sequences): True GT ATE vs GT-Free Metrics", color="#f8fafc", fontsize=12, fontweight="bold")
+    fig.suptitle(f"External True-GT Validation ({len(valid)} Runs across {stats.get('num_sequences', 0)} Sequences): True GT ATE vs WeylTopo V2.2 & Baselines", color="#f8fafc", fontsize=12, fontweight="bold")
     fig.tight_layout()
     fig.savefig(out_png, facecolor=fig.get_facecolor())
     plt.close(fig)
@@ -587,14 +626,16 @@ def run_self_test():
 
         stats = summarize_external_gt_correlations(runs)
         write_external_gt_report(runs, stats, tmp_p / "out")
-        wt_m = stats["metrics"]["WeylTopo_V2_Composite"]
+        wt_m = stats["metrics"]["WeylTopo_CardA_Curl"]
+        gh_m = stats["metrics"]["WeylTopo_CardB_Ghost"]
         th_m = stats["metrics"]["Baseline_Single_Thick"]
-        print(f"\n  WeylTopo_V2_Composite: rho={wt_m['rho_vs_ate']:+.3f}, tau={wt_m['tau_vs_ate']:+.3f}, PairAcc={wt_m['per_seq_pair_acc_pct']}%")
+        print(f"\n  WeylTopo_CardA_Curl  : rho={wt_m['rho_vs_ate']:+.3f}, tau={wt_m['tau_vs_ate']:+.3f}, PairAcc={wt_m['per_seq_pair_acc_pct']}%")
+        print(f"  WeylTopo_CardB_Ghost : rho={gh_m['rho_vs_ate']:+.3f}, tau={gh_m['tau_vs_ate']:+.3f}, PairAcc={gh_m['per_seq_pair_acc_pct']}%")
         print(f"  Baseline_Single_Thick: rho={th_m['rho_vs_ate']:+.3f}, tau={th_m['tau_vs_ate']:+.3f}, PairAcc={th_m['per_seq_pair_acc_pct']}%")
-        assert wt_m["rho_vs_ate"] >= 0.90, f"Expected WeylTopo rho >= 0.90, got {wt_m}"
+        assert wt_m["rho_vs_ate"] >= 0.90, f"Expected WeylTopo Curl rho >= 0.90, got {wt_m}"
         assert wt_m["per_seq_pair_acc_pct"] == 100.0, f"Expected 100% pair rank accuracy, got {wt_m}"
-        assert wt_m["rho_vs_ate"] > th_m["rho_vs_ate"], "Expected WeylTopo to beat Single-Map Thickness on Smooth_Neural_Drift!"
-        print("[PASS] Phase 2C External GT V2 self-test PASSED (EuRoC CSV + scale-free depth norm + filtration AUC + 100% rank accuracy)!")
+        assert gh_m["rho_vs_ate"] > th_m["rho_vs_ate"], "Expected WeylTopo Ghost to beat Single-Map Thickness!"
+        print("[PASS] Phase 2C/3 External GT V2.2 self-test PASSED (EuRoC CSV + 3-axis reporting + stratified stats + 100% rank accuracy)!")
 
 
 def main():

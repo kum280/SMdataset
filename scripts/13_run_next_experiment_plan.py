@@ -590,6 +590,7 @@ def eval_hodge_3comp_case(label: str, prim_nodes: list, bridge_nodes: list,
     """
     all_nodes = prim_nodes + bridge_nodes
     N = len(all_nodes)
+    n_prim = len(prim_nodes)
     edges, omega_list, w_list, R_list = [], [], [], []
     edge_info = {}
     for i in range(N):
@@ -599,11 +600,15 @@ def eval_hodge_3comp_case(label: str, prim_nodes: list, bridge_nodes: list,
                 all_nodes[j]["t"], all_nodes[j]["p"], all_nodes[j]["R"],
             )
             if res is not None:
-                edges.append((i, j))
-                omega_list.append(res["omega_ij"])
-                w_list.append(res["weight"])
-                R_list.append(res["R_ij"])
-                edge_info[(i, j)] = res
+                # Filter severely ill-conditioned non-consecutive overlaps (R^2_sim3 < 0.75)
+                # consistent with V2.1/V2.2 so degenerate turnaround bridges don't inject spurious K_riem!
+                is_consec = (j == i + 1 and j < n_prim)
+                if res.get("r2_sim3", 1.0) >= 0.75 or is_consec:
+                    edges.append((i, j))
+                    omega_list.append(res["omega_ij"])
+                    w_list.append(res["weight"])
+                    R_list.append(res["R_ij"])
+                    edge_info[(i, j)] = res
 
     # Fill ONLY genuine triple temporal overlaps as 2-simplices!
     triangles = []
@@ -687,7 +692,7 @@ def eval_hodge_3comp_case(label: str, prim_nodes: list, bridge_nodes: list,
         f"  [{label:24s}] V={hodge['topology']['V']:2d}, E={hodge['topology']['E']:2d}, F={hodge['topology']['F_triangles']:2d}, "
         f"beta1={hodge['topology']['beta_1_loops']} | Exact={hodge['exact_gauge_pct']:5.2f}%, "
         f"K_weyl(Curl)={hodge['K_weyl_curl_pct']:5.2f}%, H_weyl(Harm)={hodge['H_weyl_harm_pct']:5.2f}%, "
-        f"K_riem={hodge['K_riem_curl_rms_deg']:5.2f}deg | orth={hodge['orthogonality_check_max']:.1e}",
+        f"K_riem(wRMS/RMS)={hodge.get('K_riem_curl_wrms_deg', hodge['K_riem_curl_rms_deg']):5.2f}/{hodge['K_riem_curl_rms_deg']:5.2f}deg | orth={hodge['orthogonality_check_max']:.1e}",
         flush=True,
     )
     return {
@@ -780,7 +785,7 @@ def run_task3_hodge_3comp():
     lines = [
         "# Card A: 3-Component Discrete Weyl-Riemann Hodge Summary (Bridges + Spatial Revisit Loops)",
         "",
-        "| Target | Loop Type | V / E / F | $\\beta_1$ | Exact Gauge (%) | **$K_{\\text{weyl}}$ Curl (%)** | **$H_{\\text{weyl}}$ Harm (%)** | **$K_{\\text{riem}}$ (deg)** | Orthogonality Max | Revisit ICP $s_{\\text{sym}}$ (inl%) |",
+        "| Target | Loop Type | V / E / F | $\\beta_1$ | Exact Gauge (%) | **$K_{\\text{weyl}}$ Curl (%)** | **$H_{\\text{weyl}}$ Harm (%)** | **$K_{\\text{riem}}$ wRMS / RMS (deg)** | Orthogonality Max | Revisit ICP $s_{\\text{sym}}$ (inl%) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in all_res:
@@ -790,10 +795,11 @@ def run_task3_hodge_3comp():
         if r["revisit_edges"]:
             rv = r["revisit_edges"][0]
             rev_str = f"{rv['s_sym']:.3f} ({rv['inl_min_pct']:.0f}%)"
+        kr_w = h.get("K_riem_curl_wrms_deg", h["K_riem_curl_rms_deg"])
         lines.append(
             f"| `{r['label']}` | {r['loop_type']} | {tp['V']} / {tp['E']} / {tp['F_triangles']} | {tp['beta_1_loops']} | "
             f"{h['exact_gauge_pct']:.2f}% | **{h['K_weyl_curl_pct']:.2f}%** | **{h['H_weyl_harm_pct']:.2f}%** | "
-            f"**{h['K_riem_curl_rms_deg']:.2f}°** | `{h['orthogonality_check_max']:.1e}` | {rev_str} |"
+            f"**{kr_w:.2f}°** / {h['K_riem_curl_rms_deg']:.2f}° | `{h['orthogonality_check_max']:.1e}` | {rev_str} |"
         )
     (res_dir / "hodge_3comp_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\n[TASK 3 DONE] Saved -> {res_dir / 'hodge_3comp_summary.md'}", flush=True)

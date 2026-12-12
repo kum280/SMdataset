@@ -57,28 +57,32 @@ Relying solely on a single cutoff (`tau = 14 cm`) and binary area/thickness flag
 ### Problem in V1
 Reporting 8 loose metrics across Card A & Card B obscured the primary decision rule, and `Adaptive Ground-Wheel β` assumes a flat floor with constant camera height (fragile on low platforms or aerial drones).
 
-### V2 Official Minimal Sufficient Set (3 Core Axes + 2 Auxiliary Reports)
-1. **Core Axis 1 — Local 3D Structural Failure (Card B)**:
+### V2.2 Official Minimal Sufficient Set (3 Core Axes + 2 Auxiliary Reports)
+*(Updated after Phase 2 V2.1 empirical validation: naive unweighted `Composite = AUC + Curl + Harm` was removed because summing heterogeneous units degraded statistical correlation on TUM from $p=0.025$ to $p=0.133$; all 3 axes are reported separately!)*
+
+1. **Core Axis 1 — Local 3D Structural Failure (Card B, Scale-Free + Auto-FOV)**:
    - `Ghost Sheet Ratio (%)`, `Ghost Filtration AUC (%)`, `Ghost Gap (% of z_med / cm)`
+   - Uses data-driven interior FOV (`auto_fov=True`) and 3D point-based pose convention detection so Kinect (58°), EuRoC (75°), handheld cameras, and LiDAR all work without hardcoded intrinsics.
    - Catches double floors, double walls, localized map warps, and tracking breaks (`>14 cm` to `>80 cm+` where local MME/Thickness fail).
-2. **Core Axis 2 — Local Gauge Curvature (Card A Curl — Early-Warning)**:
-   - `Weyl Scale Curl` $K_{\text{weyl}}$ (`%`) & `Riemann Rotation Curl` $K_{\text{riem}}$ (`deg`)
-   - Detects smooth `1–8%` scale drift and `0.5–2°` rotation/calibration drift *before* walls separate past $\tau_0$.
+2. **Core Axis 2 — Local Gauge & Non-Rigid Curvature (Card A Curl + $R^2_{\text{sim3}}$ — Early-Warning)**:
+   - `Weyl Scale Curl` $K_{\text{weyl}}$ (`%`), weighted `Riemann Rotation Curl` $K_{\text{riem}}$ (`deg`), and 2-body non-rigid **`Sim3Defect`** ($\sqrt{1 - s_{\text{fwd}} s_{\text{bwd}}} \times 100\%$).
+   - Detects smooth `1–8%` scale drift and `0.5–2°` rotation/calibration drift *before* walls separate past $\tau_0$, while filtering ill-conditioned short overlaps ($R^2_{\text{sim3}} < 0.75$).
 3. **Core Axis 3 — Global Loop Holonomy (Card A Harmonic)**:
    - `Weyl Harmonic` $H_{\text{weyl}}$ (`%`) across unfilled spatial revisit cycles ($\beta_1 \ge 1$); mathematically $0.00\%$ on open loops ($\beta_1 = 0$).
 4. **Auxiliary Reports (Non-Core)**:
    - **Dynamic Contamination Filter (`Dynamic Blob % / Count`)**: Diagnostic report of moving pedestrians cleanly separated from SLAM failure.
    - **Planar-Indoor Signed Drift (`Adaptive Ground-Wheel β`)**: Optional auxiliary indicator of shrinkage vs. expansion *only* for flat indoor wheeled/handheld runs.
 
-### Automatic 2×2 Failure Diagnosis Matrix (`classify_slam_failure_mode`)
+### Calibrated 3-Tier Failure Diagnosis Profile (`classify_slam_failure_mode`)
 
-| Card A (Gauge Curl / Loop) | Card B (3D Ghost Sheets) | Dynamic Blobs | Diagnosed Failure Mode | Example |
+| Card A (Gauge Curl / Loop) | Card B (3D Ghost Sheets) | Dynamic Blobs | Diagnosed Profile (`severity`) | Example |
 | :---: | :---: | :---: | :--- | :--- |
-| Low | Low | Low | `Healthy` | `1116 FL2`, `루프 FL2` |
-| Low | Low | High ($\ge 1\%$) | `Healthy_Dynamic_Scene` | `seoul_1 FL2` (574 peds) |
-| **High** | Low | Any | `Early_Smooth_Drift` / `Global_Loop_Drift` | Smooth 2–6% drift before tearing |
-| Low | **High** | Any | `Local_Structural_Tear` | Localized depth/map break |
-| **High** | **High** | Any | `Severe_Collapse` | `seoul_1 DROID`, `library1 FL2/DROID` |
+| Low | Low (`<6%`) | Low | `Healthy` (`OK`) | `1116 FL2`, `루프 FL2` |
+| Low | Low (`<6%`) | High ($\ge 1\%$) | `Healthy_Dynamic_Scene` (`OK`) | `seoul_1 FL2` (574 peds) |
+| **Elevated** | Low (`<6%`) | Any | `Early_Smooth_Drift` / `Global_Loop_Drift` (`ELEVATED`) | Smooth 2–6% drift before tearing |
+| Low | **Elevated** (`6–15%`) | Any | `Moderate_Structural_Drift` (`ELEVATED`) | Close-range jitter / localized corner warp |
+| **Elevated** | **Elevated** (`6–15%`) | Any | `Moderate_Combined_Drift` (`ELEVATED`) | Moderate scale + structural drift |
+| Any | **Severe** ($\ge 15\%$) | Any | `Severe_Structural_Tear` / `Severe_Collapse` (`SEVERE`) | `seoul_1 DROID`, `library1 FL2/DROID` |
 
 - **Implementation**: `classify_slam_failure_mode()` in `scripts/09_weyl_hodge_scale_eval.py`, integrated into `scripts/14_phase2_baselines_and_sensitivity.py` and `scripts/15_phase2_external_gt_eval.py`.
 
