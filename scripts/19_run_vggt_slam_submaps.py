@@ -215,6 +215,8 @@ def run_vggt_segment(vggt_repo: Path, vggt_python: str, seg: dict, out_dir: Path
         cmd += ["--max_loops", str(max_loops)]
     if "--vis_map" in help_txt:
         pass  # keep headless!
+    if "--skip_dense_log" in help_txt and (not export_pcd):
+        cmd.append("--skip_dense_log")
     if "--save_pcd" in help_txt and export_pcd:
         cmd += ["--save_pcd", str(raw_pcd_dir / "map.ply")]
     elif "--output_dir" in help_txt:
@@ -236,11 +238,30 @@ def run_vggt_segment(vggt_repo: Path, vggt_python: str, seg: dict, out_dir: Path
 
     # Locate & convert exported point cloud (.pcd / .ply / .npy)
     if export_pcd:
-        pcd_src = next(iter(raw_pcd_dir.glob("*.pcd")), None)
+        vggt2_pcd = Path(str(raw_log).replace(".txt", "_points.pcd"))
+        pcd_src = vggt2_pcd if vggt2_pcd.exists() else next(iter(raw_pcd_dir.glob("*.pcd")), None)
         ply_src = next(iter(raw_pcd_dir.glob("*.ply")), None) or next(iter(out_dir.glob("*.ply")), None)
         npy_src = next(iter(raw_pcd_dir.glob("*point*.npy")), None)
         if pcd_src is not None:
-            shutil.copy2(pcd_src, pcd_p)
+            # Compact ultra-dense VGGT point clouds (often 5M–15M pts, 100–250 MB) via scale-adaptive voxel grid
+            # (~0.5% of bounding-box diagonal, preserving full geometry while keeping disk lean at ~5–15 MB!)
+            try:
+                import open3d as o3d
+                pc = o3d.io.read_point_cloud(str(pcd_src))
+                n_raw = len(pc.points)
+                if n_raw > 600000:
+                    pts_np = np.asarray(pc.points)
+                    ok = np.isfinite(pts_np).all(axis=1)
+                    if ok.sum() > 1000:
+                        span = float(np.linalg.norm(np.percentile(pts_np[ok], 98, axis=0) - np.percentile(pts_np[ok], 2, axis=0)))
+                        vox = max(span * 0.0025, 1e-4)
+                        pc = pc.voxel_down_sample(vox)
+                xyz = np.asarray(pc.points, dtype=np.float32)
+                rgb = (np.asarray(pc.colors) * 255.0).clip(0, 255).astype(np.uint8) if pc.has_colors() else None
+                write_binary_pcd(pcd_p, xyz, rgb)
+                pcd_src.unlink(missing_ok=True)
+            except Exception:
+                shutil.move(str(pcd_src), str(pcd_p))
         elif ply_src is not None:
             xyz, rgb = read_ply_xyz_rgb(ply_src)
             write_binary_pcd(pcd_p, xyz, rgb)
@@ -248,7 +269,11 @@ def run_vggt_segment(vggt_repo: Path, vggt_python: str, seg: dict, out_dir: Path
             xyz = np.load(npy_src).reshape(-1, 3)
             write_binary_pcd(pcd_p, xyz)
         else:
-            print(f"  [WARN] No .ply/.pcd/.npy point cloud found in {raw_pcd_dir}; verify VGGT-SLAM export flag!", flush=True)
+            print(f"  [WARN] No .ply/.pcd/.npy point cloud found in {out_dir}; verify VGGT-SLAM export flag!", flush=True)
+
+    # Cleanup temp raw files to keep disk lean
+    raw_log.unlink(missing_ok=True)
+    shutil.rmtree(raw_pcd_dir, ignore_errors=True)
 
     print(f"  [DONE] vggt_mono/{out_dir.name}: kfs={n_kfs}, time={time.time() - t0:.1f}s", flush=True)
 

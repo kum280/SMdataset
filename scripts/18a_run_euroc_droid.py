@@ -32,11 +32,21 @@ DROID_REPO = SM_ROOT / "third_party/DROID-SLAM"
 FILTER_PCD = SM_ROOT / "scripts/make_droid_filtered_pcd.py"
 BENCH_ROOT = Path("/home/jiji/Desktop/external_gt_bench")
 
+# Official ETH Zurich Research Collection (DOI: 10.3929/ethz-b-000690084) HTTPS Bitstreams
+# Supports HTTP Range streaming so only each individual sequence .zip (~0.7–1.5 GB) is fetched!
+ETH_RC_BUNDLES = {
+    "machine_hall": "https://www.research-collection.ethz.ch/server/api/core/bitstreams/7b2419c1-62b5-4714-b7f8-485e5fe3e5fe/content",
+    "vicon_room1":  "https://www.research-collection.ethz.ch/server/api/core/bitstreams/02ecda9a-298f-498b-970c-b7c44334d880/content",
+    "vicon_room2":  "https://www.research-collection.ethz.ch/server/api/core/bitstreams/ea12bc01-3677-4b4c-853d-87c7870b8c44/content",
+}
+
 # Official ETH Zurich ASL EuRoC MAV sequences (Machine Hall Leica GT + Vicon Room 6-DoF GT)
 EUROC_SEQUENCES = {
     "euroc_MH_01_easy": {
         "raw_dir": "euroc_raw/MH_01_easy",
         "url": "http://robotics.ethz.ch/~asl-datasets/ijrr_euroc_mav_dataset/machine_hall/MH_01_easy/MH_01_easy.zip",
+        "eth_rc_bundle": "machine_hall",
+        "eth_rc_member": "machine_hall/MH_01_easy/MH_01_easy.zip",
         "win_sec": 30.0,
         "stride_sec": 10.0,
         "frame_stride": 2,  # 20Hz -> 10Hz
@@ -44,6 +54,8 @@ EUROC_SEQUENCES = {
     "euroc_MH_03_medium": {
         "raw_dir": "euroc_raw/MH_03_medium",
         "url": "http://robotics.ethz.ch/~asl-datasets/ijrr_euroc_mav_dataset/machine_hall/MH_03_medium/MH_03_medium.zip",
+        "eth_rc_bundle": "machine_hall",
+        "eth_rc_member": "machine_hall/MH_03_medium/MH_03_medium.zip",
         "win_sec": 30.0,
         "stride_sec": 10.0,
         "frame_stride": 2,
@@ -51,6 +63,8 @@ EUROC_SEQUENCES = {
     "euroc_MH_05_difficult": {
         "raw_dir": "euroc_raw/MH_05_difficult",
         "url": "http://robotics.ethz.ch/~asl-datasets/ijrr_euroc_mav_dataset/machine_hall/MH_05_difficult/MH_05_difficult.zip",
+        "eth_rc_bundle": "machine_hall",
+        "eth_rc_member": "machine_hall/MH_05_difficult/MH_05_difficult.zip",
         "win_sec": 30.0,
         "stride_sec": 10.0,
         "frame_stride": 2,
@@ -58,6 +72,8 @@ EUROC_SEQUENCES = {
     "euroc_V1_02_medium": {
         "raw_dir": "euroc_raw/V1_02_medium",
         "url": "http://robotics.ethz.ch/~asl-datasets/ijrr_euroc_mav_dataset/vicon_room1/V1_02_medium/V1_02_medium.zip",
+        "eth_rc_bundle": "vicon_room1",
+        "eth_rc_member": "vicon_room1/V1_02_medium/V1_02_medium.zip",
         "win_sec": 24.0,
         "stride_sec": 8.0,
         "frame_stride": 2,
@@ -65,6 +81,8 @@ EUROC_SEQUENCES = {
     "euroc_V2_02_medium": {
         "raw_dir": "euroc_raw/V2_02_medium",
         "url": "http://robotics.ethz.ch/~asl-datasets/ijrr_euroc_mav_dataset/vicon_room2/V2_02_medium/V2_02_medium.zip",
+        "eth_rc_bundle": "vicon_room2",
+        "eth_rc_member": "vicon_room2/V2_02_medium/V2_02_medium.zip",
         "win_sec": 24.0,
         "stride_sec": 8.0,
         "frame_stride": 2,
@@ -160,7 +178,99 @@ def plan_3overlap_time_windows(ts: np.ndarray, win_sec: float, stride_sec: float
     return wins
 
 
+def _extract_member_via_http_range(bundle_url: str, member_name: str, out_path: Path):
+    """Stream-extract one inner .zip member from an official ETH Research Collection bundle
+    using HTTP Range requests + buffered 8 MiB reads (skips huge unnecessary .bag files!).
+    """
+    import io
+
+    class _BufferedHTTPFile(io.IOBase):
+        def __init__(self, url: str, chunk_sz: int = 8 * 1024 * 1024):
+            self.url = url
+            self.chunk_sz = chunk_sz
+            req = urllib.request.Request(url, headers={"Range": "bytes=0-0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                cr = r.headers.get("Content-Range", "")
+                self.size = int(cr.split("/")[-1])
+            self.pos = 0
+            self._buf = b""
+            self._buf_start = 0
+
+        def readable(self):
+            return True
+
+        def seekable(self):
+            return True
+
+        def seek(self, offset, whence=io.SEEK_SET):
+            if whence == io.SEEK_SET:
+                self.pos = offset
+            elif whence == io.SEEK_CUR:
+                self.pos += offset
+            elif whence == io.SEEK_END:
+                self.pos = self.size + offset
+            return self.pos
+
+        def tell(self):
+            return self.pos
+
+        def read(self, n=-1):
+            if n == 0 or self.pos >= self.size:
+                return b""
+            if n < 0:
+                n = self.size - self.pos
+            # Serve from buffer if inside cached window
+            if self._buf and self._buf_start <= self.pos < self._buf_start + len(self._buf):
+                off = self.pos - self._buf_start
+                avail = len(self._buf) - off
+                if avail >= n:
+                    self.pos += n
+                    return self._buf[off:off + n]
+            # Fetch a chunk of at least max(n, chunk_sz) for high throughput
+            fetch_n = min(max(n, self.chunk_sz), self.size - self.pos)
+            end = self.pos + fetch_n - 1
+            for attempt in range(4):
+                try:
+                    req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        data = r.read()
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    time.sleep(2 * (attempt + 1))
+            self._buf = data
+            self._buf_start = self.pos
+            take = min(n, len(data))
+            self.pos += take
+            return data[:take]
+
+    tmp_path = out_path.with_suffix(".zip.part")
+    print(f"  [ETH-RC RANGE STREAM] {member_name} -> {out_path}", flush=True)
+    hf = _BufferedHTTPFile(bundle_url)
+    with zipfile.ZipFile(hf, "r") as zf:
+        info = zf.getinfo(member_name)
+        total = info.file_size
+        done = 0
+        t0 = time.time()
+        with zf.open(info, "r") as src, tmp_path.open("wb") as dst:
+            while True:
+                blk = src.read(4 * 1024 * 1024)
+                if not blk:
+                    break
+                dst.write(blk)
+                done += len(blk)
+                if done == total or (done // (128 * 1024 * 1024)) != ((done - len(blk)) // (128 * 1024 * 1024)):
+                    mb_s = done / 1e6 / max(time.time() - t0, 0.1)
+                    print(f"    ... {done / 1e6:6.1f} / {total / 1e6:6.1f} MB ({done / max(total, 1) * 100:4.1f}%, {mb_s:.1f} MB/s)", flush=True)
+    tmp_path.rename(out_path)
+
+
 def download_euroc_sequence(seq_name: str, cfg: dict):
+    seq_dir = BENCH_ROOT / seq_name
+    if (seq_dir / "plan.json").exists() and (seq_dir / "gt.txt").exists():
+        print(f"  [OK] {seq_name} already prepared at {seq_dir}")
+        return BENCH_ROOT / cfg["raw_dir"]
     raw_dir = BENCH_ROOT / cfg["raw_dir"]
     if (raw_dir / "mav0" / "cam0" / "data.csv").exists():
         print(f"  [OK] {seq_name} already extracted at {raw_dir}")
@@ -168,15 +278,20 @@ def download_euroc_sequence(seq_name: str, cfg: dict):
     raw_dir.mkdir(parents=True, exist_ok=True)
     zip_path = raw_dir.parent / f"{seq_name}.zip"
     if not zip_path.exists():
-        print(f"  [DOWNLOAD] {cfg['url']} -> {zip_path}", flush=True)
-        # Prefer curl/wget with resume support if available
-        if shutil.which("curl"):
-            subprocess.run(["curl", "-L", "-C", "-", "-o", str(zip_path), cfg["url"]], check=True)
+        if cfg.get("eth_rc_bundle") and cfg.get("eth_rc_member"):
+            _extract_member_via_http_range(ETH_RC_BUNDLES[cfg["eth_rc_bundle"]], cfg["eth_rc_member"], zip_path)
         else:
-            urllib.request.urlretrieve(cfg["url"], str(zip_path))
+            print(f"  [DOWNLOAD] {cfg['url']} -> {zip_path}", flush=True)
+            if shutil.which("curl"):
+                subprocess.run(["curl", "-L", "-C", "-", "-o", str(zip_path), cfg["url"]], check=True)
+            else:
+                urllib.request.urlretrieve(cfg["url"], str(zip_path))
     print(f"  [UNZIP] {zip_path} -> {raw_dir}", flush=True)
     with zipfile.ZipFile(zip_path, "r") as zf:
         zf.extractall(raw_dir)
+    # Remove zip immediately after clean extraction to preserve disk space
+    if (raw_dir / "mav0" / "cam0" / "data.csv").exists():
+        zip_path.unlink(missing_ok=True)
     return raw_dir
 
 
@@ -201,13 +316,17 @@ def prepare_euroc_sequence(seq_name: str, cfg: dict):
     """
     import cv2
 
+    seq_dir = BENCH_ROOT / seq_name
+    if (seq_dir / "plan.json").exists() and (seq_dir / "gt.txt").exists():
+        print(f"  [OK] {seq_name} plan.json already exists; skipping rectify", flush=True)
+        return json.loads((seq_dir / "plan.json").read_text(encoding="utf-8"))
+
     raw_dir = BENCH_ROOT / cfg["raw_dir"]
     mav0 = raw_dir / "mav0"
     if not (mav0 / "cam0" / "data.csv").exists():
         print(f"[SKIP] Missing EuRoC mav0 directory: {mav0} (pass --download to fetch)")
         return None
 
-    seq_dir = BENCH_ROOT / seq_name
     seq_dir.mkdir(parents=True, exist_ok=True)
 
     # 1) Convert GT CSV -> gt.txt and detect active flight window (trims static floor warmup!)
@@ -233,7 +352,8 @@ def prepare_euroc_sequence(seq_name: str, cfg: dict):
 
     # 3) Compute stereo rectification maps (gives undistorted RGB cam0 + rectified stereo pair!)
     T_10 = np.linalg.inv(T_BS1) @ T_BS0  # maps cam0 -> cam1
-    R_rel, t_rel = T_10[:3, :3], T_10[:3, 3]
+    R_rel = np.ascontiguousarray(T_10[:3, :3], dtype=np.float64)
+    t_rel = np.ascontiguousarray(T_10[:3, 3].reshape(3, 1), dtype=np.float64)
     R0, R1, P0, P1, Q, _, _ = cv2.stereoRectify(
         K0_RAW, D0_RAW, K1_RAW, D1_RAW, (EUROC_W, EUROC_H), R_rel, t_rel,
         flags=cv2.CALIB_ZERO_DISPARITY, alpha=0.0,
@@ -302,6 +422,8 @@ def prepare_euroc_sequence(seq_name: str, cfg: dict):
         plan["submaps"].append(materialize(f"sub0{k}" if k < 10 else f"sub{k}", rect_pairs[a:b]))
     plan["full"] = materialize("full", rect_pairs)
     (seq_dir / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    # Remove raw uncompressed mav0 after rectified PNGs & gt.txt are materialized to keep disk lean
+    shutil.rmtree(raw_dir, ignore_errors=True)
     print(f"[PLAN] {seq_name}: {len(rect_pairs)} frames, baseline={baseline_m:.4f}m -> {len(wins)} submaps ({wins})", flush=True)
     return plan
 

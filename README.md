@@ -41,15 +41,15 @@
 | `1116_fastlivo2` | open | 0 | **0.12%** | 0.00% | 0.19° | - |
 | `1116_droid` | open | 0 | 0.13% | 0.00% | **0.12°** | - |
 | `1116_mast3r` | open | 0 | 0.23% | 0.00% | 0.59° | - |
-| `library1_mast3r` (5Hz) | open | 0 | **2.77%** | 0.00% | **2.05°** | - |
-| `library1_droid` (5Hz) | open | 0 | 14.93% | 0.00% | 2.27° | - |
-| `library1_fastlivo2` (5Hz) | open | 0 | 30.51% | 0.00% | 8.58° | - |
-| `roof_fastlivo2` | closed | 1 | 0.51% | **0.07%** | 7.00° | 0.998 (98%) |
-| `roof_droid` | closed | 1 | **0.38%** | 0.11% | **0.25°** | 1.013 (100%) |
-| `roof_mast3r` | closed | 1 | 0.87% | 1.70% | 0.93° | 1.180 (100%) |
+| `library1_mast3r` (5Hz) | open | 0 | **2.37%** | 0.00% | **1.82°** | - |
+| `library1_droid` (5Hz) | open | 0 | 13.03% | 0.00% | 2.74° | - |
+| `library1_fastlivo2` (5Hz) | open | 0 | 2.95% | 0.00% | 2.30° | - |
+| `roof_fastlivo2` | closed | 1 | **0.33%** | **0.06%** | 2.80° | 0.998 (98%) |
+| `roof_droid` | closed | 1 | 0.34% | 0.11% | **0.27°** | 1.013 (100%) |
+| `roof_mast3r` | closed | 1 | 0.74% | 1.67% | 0.94° | 1.180 (100%) |
 | `seoul_1_fastlivo2` | closed | 1 | **0.11%** | **0.14%** | **0.19°** | 0.991 (100%) |
-| `seoul_1_droid` | closed | 1 | 0.67% | 1.18% | 1.43° | 1.699 (96%) |
-| `seoul_1_mast3r` | closed | 1 | 0.98% | **10.24%** | 1.10° | 1.234 (92%) |
+| `seoul_1_droid` | closed | 1 | 0.67% | 1.17% | 1.39° | 1.699 (96%) |
+| `seoul_1_mast3r` | closed | 1 | 1.00% | **10.07%** | 0.99° | 1.234 (92%) |
 
 > 상세 리포트: [`results/card_a_hodge_3comp/hodge_3comp_summary.md`](results/card_a_hodge_3comp/hodge_3comp_summary.md)
 
@@ -79,23 +79,49 @@
 
 ---
 
-### 3. Phase 2C — 외부 공개 True-GT 검증 (TUM RGB-D MoCap 6개 시퀀스 × 3 SLAM = 18런)
+### 3. Phase 3 — 외부 공개 True-GT 대규모 검증 (44 Runs · 11 Sequences · 4 SLAM Paradigms)
 
-외부 밀리미터급 MoCap GT(`tum_fr1_room`, `tum_fr1_plant`, `tum_fr1_floor`, `tum_fr2_desk`, `tum_fr2_large_no_loop`, `tum_fr3_long_office` × `droid_rgbd`, `droid_mono`, `mast3r_mono`)로 18개 런을 검증한 결과, 기존 5개 GT-Free 베이스라인은 전부 무상관~역상관으로 붕괴했으나 **WeylTopo Card B만 유일하게 통계적으로 유의한($p < 0.03$) 양의 상관관계**를 기록했습니다.
+`ScaleMaster (ICRA 2026)`와 동일한 3종 단안/파운데이션 SLAM(**`DROID-SLAM` + `MASt3R-SLAM` + `VGGT-SLAM 2.0`**)에 **`DROID Stereo / RGB-D`**까지 포함한 **4종 SLAM × 11개 외부 MoCap/Leica/Vicon True-GT 시퀀스 = 총 44개 런**을 계층화 검증했습니다.
+
+#### A. `EuRoC MAV` (50–130 m 대형 구조 실내, 5개 시퀀스 × 4 SLAM = 20런 — 메인 벤치마크)
+
+| Metric (Zero-GT, Single-SLAM) | Spearman $\rho$ vs GT ATE ($p$) | Kendall $\tau$ | Pairwise Acc (전체 / $\|\Delta\text{ATE}\| \ge 2\text{cm}$) |
+| :--- | :---: | :---: | :---: |
+| **WeylTopo Card A $K_{\text{riem}}$** | **+0.742 (`p = 0.0002`)** | **+0.540** | 85.7% (24/28) / **95.2% (20/21)** |
+| **WeylTopo Card A $K_{\text{weyl}}$ Curl** | **+0.715 (`p = 0.0004`)** | **+0.536** | **89.3% (25/28)** / **95.2% (20/21)** |
+| **WeylTopo Card B Ghost** | **+0.574 (`p = 0.0081`)** | **+0.434** | 85.7% (24/28) / **90.5% (19/21)** |
+| **WeylTopo Card B FiltrationAUC** | **+0.570 (`p = 0.0086`)** | **+0.402** | 78.6% (22/28) / 85.7% (18/21) |
+| **WeylTopo Card A Sim3Defect** | +0.411 (0.0720) | +0.307 | 82.1% (23/28) / **90.5% (19/21)** |
+| Baseline Merged MME | -0.078 (0.7430) | -0.042 | 46.4% (13/28) / 38.1% (8/21) |
+| Baseline Merged MPV | -0.044 (0.8550) | -0.053 | 53.6% (15/28) / 47.6% (10/21) |
+| Baseline Merged Thick | -0.017 (0.9423) | -0.011 | 57.1% (16/28) / 52.4% (11/21) |
+| Baseline Single Thick | +0.276 (0.2397) | +0.148 | 75.0% (21/28) / 76.2% (16/21) |
+
+#### B. `TUM RGB-D` (근거리 책상/비평면 스트레스 테스트, 6개 시퀀스 × 4 SLAM = 24런)
 
 | Metric (Zero-GT, Single-SLAM) | Spearman $\rho$ vs GT ATE ($p$) | Kendall $\tau$ | Spearman $\rho$ vs GT Scale ($p$) | Pairwise Acc (전체 / $\|\Delta\text{ATE}\| \ge 2\text{cm}$) |
 | :--- | :---: | :---: | :---: | :---: |
-| **WeylTopo Card B Ghost** | **+0.525 (`p = 0.0252`)** | **+0.346** | +0.434 (0.072) | 66.7% (12/18) / 71.4% (10/14) |
-| **WeylTopo Card B FiltrationAUC** | **+0.515 (`p = 0.0288`)** | **+0.333** | **+0.447 (0.063)** | 61.1% (11/18) / 64.3% (9/14) |
-| **WeylTopo Card A Sim3Defect** | +0.300 (0.226) | +0.229 | +0.174 (0.489) | **77.8% (14/18)** / **85.7% (12/14)** |
-| Baseline Merged MME | -0.116 (0.648) | -0.066 | +0.201 (0.423) | 55.6% (10/18) / 57.1% (8/14) |
-| Baseline Merged Thick | -0.055 (0.829) | -0.006 | +0.189 (0.453) | 66.7% (12/18) / 71.4% (10/14) |
-| Baseline Single MME | -0.457 (0.057) | -0.307 | -0.162 (0.521) | 27.8% (5/18) / — |
-| Baseline Single Thick | -0.393 (0.107) | -0.242 | -0.117 (0.645) | 33.3% (6/18) / 35.7% (5/14) |
+| **WeylTopo Card B Ghost** | **+0.516 (`p = 0.0098`)** | **+0.348** | **+0.408 (0.0479)** | 75.0% (27/36) / 76.0% (19/25) |
+| **WeylTopo Card B FiltrationAUC** | **+0.516 (`p = 0.0098`)** | **+0.341** | **+0.450 (0.0275)** | 69.4% (25/36) / 72.0% (18/25) |
+| **WeylTopo Card A Sim3Defect** | +0.199 (0.3509) | +0.152 | +0.154 (0.4727) | **77.8% (28/36)** / **84.0% (21/25)** |
+| **WeylTopo Card A $K_{\text{riem}}$** | +0.363 (0.0808) | +0.275 | +0.231 (0.2768) | 66.7% (24/36) / 76.0% (19/25) |
+| Baseline Merged MME / Thick | -0.056 / -0.010 ($p>0.79$) | -0.040 / +0.007 | +0.129 / +0.147 | 61.1% / 69.4% |
+| Baseline Single MME / Thick | -0.360 / -0.227 | -0.246 / -0.138 | -0.216 / -0.130 | 41.7% / 52.8% |
 
-![Phase 2C External True-GT Correlation](results/phase2_external_gt/phase2_external_gt_correlation.png)
+- **통합 44런 시퀀스 내 순위 정확도 ($|\Delta\text{ATE}| \ge 2\text{cm}$)**: `Card A Sim3Defect` **87.0% (40/46)**, `Card A K_riem` **84.8% (39/46)**, `Card B Ghost` **82.6% (38/46)**, `Card A Curl` **80.4% (37/46)** — 모든 기존 베이스라인(`50.0% ~ 63.0%`)을 압도!
+
+![Phase 3 Stratified 44-Run External True-GT](results/phase2_external_gt/phase3_stratified_euroc_vs_tum_44runs.png)
 
 > 상세 리포트: [`results/phase2_external_gt/phase2_external_gt_summary.md`](results/phase2_external_gt/phase2_external_gt_summary.md)
+
+#### C. SMdataset 실데이터 4-SLAM 대결 (`FAST-LIVO2` vs `DROID` vs `MASt3R` vs `VGGT-SLAM 2.0`)
+
+| Scene | `FAST-LIVO2` (Ghost / FiltAUC) | `DROID-SLAM` | `MASt3R-SLAM` | `VGGT-SLAM 2.0` |
+| :--- | :---: | :---: | :---: | :---: |
+| `1116` (직선 복도) | **1.91% / 1.46%** (`Healthy`) | **3.94% / 3.06%** (`Healthy`) | 12.56% / 7.88% (`Moderate`) | 13.41% / 9.84% (`Moderate`) |
+| `Eohakdang_roof` (루프) | **1.90% / 1.42%** (`Healthy`) | **5.91% / 4.39%** (`Healthy`) | 19.05% / 14.69% (`Severe`) | 21.99% / 17.45% (`Severe`) |
+
+> 상세 리포트: [`results/phase3_smdataset_4slam/smdataset_4slam_summary.md`](results/phase3_smdataset_4slam/smdataset_4slam_summary.md)
 
 ---
 
@@ -162,15 +188,21 @@ SMdataset/
 │   ├── 16a_run_tum_droid.py                   # TUM RGB-D DROID-SLAM(RGB-D & Mono) 배치 실행기
 │   ├── 16b_run_tum_mast3r.py                  # TUM RGB-D MASt3R-SLAM 배치 실행기
 │   ├── 17_run_lio_only_ablation.py            # Phase 2 P2-4 순수 LiDAR-Inertial(img_en=0) Ablation
+│   ├── 18_render_lio_ablation_snapshots.py    # Phase 2 P2-4 LIVO vs LIO-only 3D 비교 렌더러
+│   ├── 18a_run_euroc_droid.py                 # Phase 3 Task A: EuRoC MAV 다운로드/보정 + DROID(Stereo/Mono)
+│   ├── 18b_run_euroc_mast3r.py                # Phase 3 Task A: EuRoC MAV MASt3R-SLAM 배치 실행기
+│   ├── 19_run_vggt_slam_submaps.py            # Phase 3 Task C: VGGT-SLAM 2.0 서브맵 어댑터 (EuRoC/TUM)
+│   ├── 19b_run_vggt_smdataset.py              # Phase 3 Bonus C4: SMdataset 4-SLAM 비교 실행기
 │   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
 ├── results/
-│   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과
+│   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과 (V2.2)
 │   ├── card_ab/                               # 1116 / roof / Renaissance1 / ch_5th Card A/B 결과
 │   ├── card_ab_library1/                      # library1 (5Hz) Card A/B 결과 및 3-View 이미지
 │   ├── card_ab_seoul1/                        # seoul_1 (339m) Card A/B 결과 및 3-View 이미지
 │   ├── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
-│   ├── phase2_external_gt/                    # Phase 2C TUM MoCap 18개 런 True-GT 상관 결과
-│   └── phase2_lio_ablation/                   # Phase 2 P2-4 LIVO vs LIO-only 센서 Ablation 결과
+│   ├── phase2_external_gt/                    # Phase 3 44개 런 (EuRoC 20 + TUM 24, 4 SLAMs) True-GT 결과
+│   ├── phase2_lio_ablation/                   # Phase 2 P2-4 LIVO vs LIO-only 센서 Ablation 결과
+│   └── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
