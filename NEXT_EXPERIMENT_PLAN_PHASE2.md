@@ -89,8 +89,11 @@ Place runs under `/home/jiji/Desktop/external_gt_bench/` (or pass `--manifest`):
     └── ...
 ```
 
-### Submap Splitting Recipe for Each External Sequence
-- Split each sequence into **4–6 overlapping submaps** (`~25–35 s` per submap, **`~8–10 s` temporal overlap** between adjacent submaps) + 1 full-sequence run (serves both as GT ATE target AND as Card A temporal bridge!).
+### Submap Splitting Recipe for Each External Sequence (WeylTopo V2 — 3-Overlap Protocol!)
+- See **`METRIC_DESIGN_V2.md`** for the finalized V2 metric spec (Scale-Free Median Depth $\bar{z}_{\text{med}}$ normalization — no `1.35 m` floor assumption, works natively on EuRoC aerial drones! — plus Multi-Scale Filtration AUC, Ghost Gap, and 2×2 Failure Diagnosis Matrix).
+- Use the official **3-Overlap Sliding-Window Protocol** (`plan_3overlap_windows` in `scripts/09_weyl_hodge_scale_eval.py`):
+  - For ~100–140 s EuRoC sequences: **`window = 24 s`, `stride = 8 s`** (every consecutive triplet shares `8 s` triple overlap → automatic Card A Curl triangles with NO separate FULL bridge needed, avoiding OOM!).
+  - *(If the SLAM can also finish a full-sequence run without OOM, save `full_traj.txt` too for direct full-sequence GT ATE; otherwise `15_phase2_external_gt_eval.py` chains the submaps cleanly.)*
 - Run **`DROID-SLAM`** and **`MASt3R-SLAM`** independently on every submap (plus **`VGGT-SLAM`** and/or **`ORB-SLAM3`** / stereo if available — having 3+ SLAMs per sequence gives rich pairwise ranking stats!).
 - Save each submap's trajectory (TUM format `t x y z qx qy qz qw` in **Unix epoch seconds** matching the EuRoC/TUM image timestamps!) and reconstructed `.pcd` point cloud.
 

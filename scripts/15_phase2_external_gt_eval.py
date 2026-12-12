@@ -264,10 +264,10 @@ def evaluate_single_external_run(entry: dict) -> dict:
     # 1) True External GT Error
     gt_eval = evaluate_against_true_gt(est_t, est_p, est_R, gt_t, gt_p, gt_R)
 
-    # 2) WeylTopo (Card A + Card B) + Local GT-Free Baselines (MME, MPV, Thickness, MOM)
+    # 2) WeylTopo V2 (3-Core-Axis: Card A Curl/Harm + Card B Scale-Free Ghost/Filtration/Gap) + Baselines
     wt = p2base._eval_perturbed_suite(prim, bridges, pose_conv=pose_conv, is_metric=is_metric)
-    # Composite WeylTopo score (simple unweighted sum of structural Ghost % + Weyl Curl %)
-    wt_comp = round(float(wt["ghost_sheet_pct"] + wt["K_weyl_curl_pct"]), 3)
+    # Composite WeylTopo V2 score (Filtration AUC + Weyl Curl + Weyl Harmonic)
+    wt_comp = round(float(wt["ghost_filtration_auc_pct"] + wt["K_weyl_curl_pct"] + wt["H_weyl_harm_pct"]), 3)
 
     return {
         "dataset": entry.get("dataset", "external"),
@@ -279,11 +279,17 @@ def evaluate_single_external_run(entry: dict) -> dict:
         "gt": gt_eval,
         "weyltopo": {
             "K_weyl_curl_pct": wt["K_weyl_curl_pct"],
+            "H_weyl_harm_pct": wt["H_weyl_harm_pct"],
             "K_riem_deg": wt["K_riem_deg"],
             "wheel_beta_abs_pct": wt["wheel_beta_abs_pct"],
             "ghost_sheet_pct": wt["ghost_sheet_pct"],
+            "ghost_filtration_auc_pct": wt["ghost_filtration_auc_pct"],
+            "ghost_gap_rel_pct_zmed": wt["ghost_gap_rel_pct_zmed"],
+            "dynamic_blob_pct": wt["dynamic_blob_pct"],
             "raw_disagree_pct": wt["raw_disagree_pct"],
             "composite_pct": wt_comp,
+            "failure_mode": wt["failure_mode"],
+            "severity": wt["severity"],
         },
         "baselines": {
             "merged_mme": wt["merged_mme"],
@@ -308,10 +314,10 @@ def summarize_external_gt_correlations(runs: list) -> dict:
     gt_scale = [r["gt"]["gt_scale_drift_pct"] for r in valid]
 
     metric_extractors = {
-        "WeylTopo_Composite": lambda r: r["weyltopo"]["composite_pct"],
+        "WeylTopo_V2_Composite": lambda r: r["weyltopo"]["composite_pct"],
+        "WeylTopo_CardB_FiltrationAUC": lambda r: r["weyltopo"]["ghost_filtration_auc_pct"],
         "WeylTopo_CardB_Ghost": lambda r: r["weyltopo"]["ghost_sheet_pct"],
         "WeylTopo_CardA_Curl": lambda r: r["weyltopo"]["K_weyl_curl_pct"],
-        "WeylTopo_CardA_Wheel": lambda r: r["weyltopo"]["wheel_beta_abs_pct"],
         "Baseline_Merged_MME": lambda r: r["baselines"]["merged_mme"],
         "Baseline_Merged_MPV": lambda r: r["baselines"]["merged_mpv_cm2"],
         "Baseline_Merged_Thick": lambda r: r["baselines"]["merged_thick_cm"],
@@ -379,17 +385,17 @@ def write_external_gt_report(runs: list, stats: dict, out_dir: Path):
 
     lines += [
         "",
-        "## 2. Per-Run Breakdown (True GT vs WeylTopo vs Baselines)",
+        "## 2. Per-Run Breakdown (True GT vs WeylTopo V2 vs Baselines)",
         "",
-        "| Sequence | SLAM | **GT ATE Sim3 (m)** | **GT Scale Drift (%)** | WeylTopo Ghost (%) | WeylTopo Curl (%) | WeylTopo Comp (%) | Merged MME | Merged Thick (cm) | Single Thick (cm) |",
+        "| Sequence | SLAM | **GT ATE Sim3 (m)** | **GT Scale (%)** | Ghost (%) | Filt AUC (%) | Gap (%z) | Curl (%) | Diagnosis | Single Thick (cm) |",
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
     for r in runs:
         g, w, b = r["gt"], r["weyltopo"], r["baselines"]
         lines.append(
             f"| `{r['sequence']}` | `{r['slam']}` | **{g['ate_sim3_rmse_m']:.3f}** | **{g['gt_scale_drift_pct']:.2f}%** | "
-            f"{w['ghost_sheet_pct']:.2f}% | {w['K_weyl_curl_pct']:.2f}% | **{w['composite_pct']:.2f}%** | "
-            f"{b['merged_mme']:.3f} | {b['merged_thick_cm']:.2f} | {b['single_thick_cm']:.2f} |"
+            f"{w['ghost_sheet_pct']:.2f}% | **{w['ghost_filtration_auc_pct']:.2f}%** | {w['ghost_gap_rel_pct_zmed']:.1f}% | "
+            f"{w['K_weyl_curl_pct']:.2f}% | `{w['failure_mode']}` | {b['single_thick_cm']:.2f} |"
         )
     (out_dir / "phase2_external_gt_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -405,7 +411,7 @@ def _plot_external_gt_scatter(runs: list, stats: dict, out_png: Path):
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), dpi=160)
     fig.patch.set_facecolor("#0f172a")
     panels = [
-        ("WeylTopo_Composite", [r["weyltopo"]["composite_pct"] for r in valid], "WeylTopo Composite (%)", "#38bdf8"),
+        ("WeylTopo_V2_Composite", [r["weyltopo"]["composite_pct"] for r in valid], "WeylTopo V2 Composite (%)", "#38bdf8"),
         ("Baseline_Single_MME", [r["baselines"]["single_mme"] for r in valid], "Single-Map MME (lower=better)", "#fbbf24"),
         ("Baseline_Single_Thick", [r["baselines"]["single_thick_cm"] for r in valid], "Single-Map SurfThick (cm)", "#f472b6"),
     ]
@@ -542,14 +548,14 @@ def run_self_test():
 
         stats = summarize_external_gt_correlations(runs)
         write_external_gt_report(runs, stats, tmp_p / "out")
-        wt_m = stats["metrics"]["WeylTopo_Composite"]
+        wt_m = stats["metrics"]["WeylTopo_V2_Composite"]
         th_m = stats["metrics"]["Baseline_Single_Thick"]
-        print(f"\n  WeylTopo_Composite   : rho={wt_m['rho_vs_ate']:+.3f}, tau={wt_m['tau_vs_ate']:+.3f}, PairAcc={wt_m['per_seq_pair_acc_pct']}%")
+        print(f"\n  WeylTopo_V2_Composite: rho={wt_m['rho_vs_ate']:+.3f}, tau={wt_m['tau_vs_ate']:+.3f}, PairAcc={wt_m['per_seq_pair_acc_pct']}%")
         print(f"  Baseline_Single_Thick: rho={th_m['rho_vs_ate']:+.3f}, tau={th_m['tau_vs_ate']:+.3f}, PairAcc={th_m['per_seq_pair_acc_pct']}%")
         assert wt_m["rho_vs_ate"] >= 0.90, f"Expected WeylTopo rho >= 0.90, got {wt_m}"
         assert wt_m["per_seq_pair_acc_pct"] == 100.0, f"Expected 100% pair rank accuracy, got {wt_m}"
         assert wt_m["rho_vs_ate"] > th_m["rho_vs_ate"], "Expected WeylTopo to beat Single-Map Thickness on Smooth_Neural_Drift!"
-        print("[PASS] Phase 2C External GT self-test PASSED (EuRoC CSV loader + 100% rank accuracy + beats local baselines)!")
+        print("[PASS] Phase 2C External GT V2 self-test PASSED (EuRoC CSV + scale-free depth norm + filtration AUC + 100% rank accuracy)!")
 
 
 def main():

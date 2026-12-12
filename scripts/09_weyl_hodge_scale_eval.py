@@ -406,6 +406,84 @@ def adaptive_ground_wheel_beta(consecutive_log_scales: list, floor_heights: list
 
 
 # =============================================================================
+# 3B. Official V2 3-Overlap Sliding-Window Protocol & 2x2 Failure Taxonomy
+# =============================================================================
+def plan_3overlap_windows(t_start: float, t_end: float,
+                          window_sec: float = 30.0, stride_sec: float = 10.0) -> list:
+    """Official WeylTopo V2 Submap Protocol:
+    With stride <= window / 3 (e.g. W=30s, S=10s), every consecutive triplet
+    (sub_k, sub_{k+1}, sub_{k+2}) automatically shares (W - 2*S) = 10s of
+    triple temporal overlap -> forming filled 2-simplex triangles (F = N - 2)
+    for Card A Curl (K_weyl, K_riem) WITHOUT needing any separate FULL-sequence run!
+    This avoids OOM on long sequences (e.g. MASt3R-SLAM on Renaissance1).
+    """
+    if stride_sec <= 0 or window_sec <= 2.0 * stride_sec:
+        raise ValueError("3-overlap protocol requires window_sec > 2 * stride_sec")
+    dur = float(t_end - t_start)
+    if dur <= window_sec:
+        return [(float(t_start), float(t_end))]
+    windows = []
+    cur = float(t_start)
+    while cur + window_sec < t_end - 1e-6:
+        windows.append((round(cur, 3), round(cur + window_sec, 3)))
+        cur += stride_sec
+    # Anchor final window cleanly to t_end
+    last_start = max(float(t_start), float(t_end - window_sec))
+    if not windows or last_start - windows[-1][0] >= 0.35 * stride_sec:
+        windows.append((round(last_start, 3), round(float(t_end), 3)))
+    else:
+        windows[-1] = (windows[-1][0], round(float(t_end), 3))
+    return windows
+
+
+def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
+                               h_weyl_harm_pct: float = 0.0,
+                               k_riem_deg: float = 0.0,
+                               ghost_ratio_pct: float = 0.0,
+                               dynamic_blob_pct: float = 0.0,
+                               curl_thr: float = 1.5,
+                               harm_thr: float = 2.0,
+                               riem_thr_deg: float = 1.5,
+                               ghost_thr: float = 5.0,
+                               dyn_thr: float = 1.0) -> dict:
+    """Official WeylTopo V2 3-Core-Axis Failure Diagnosis Taxonomy (2x2 Matrix):
+      Core 1 (Card B Local 3D)    : ghost_ratio_pct
+      Core 2 (Card A Local Gauge) : k_weyl_curl_pct & k_riem_deg (early-warning)
+      Core 3 (Card A Global Loop) : h_weyl_harm_pct
+      Dynamic Filter Report       : dynamic_blob_pct (excluded from failure!)
+    """
+    a_curl_high = (k_weyl_curl_pct >= curl_thr) or (k_riem_deg >= riem_thr_deg)
+    a_harm_high = h_weyl_harm_pct >= harm_thr
+    a_high = a_curl_high or a_harm_high
+    b_high = ghost_ratio_pct >= ghost_thr
+    dyn_high = dynamic_blob_pct >= dyn_thr
+
+    if (not a_high) and (not b_high):
+        mode = "Healthy_Dynamic_Scene" if dyn_high else "Healthy"
+        severity = "OK"
+    elif a_high and (not b_high):
+        mode = "Global_Loop_Drift" if (a_harm_high and not a_curl_high) else "Early_Smooth_Drift"
+        severity = "WARNING"
+    elif (not a_high) and b_high:
+        mode = "Local_Structural_Tear"
+        severity = "MODERATE" if ghost_ratio_pct < 15.0 else "SEVERE"
+    else:
+        mode = "Severe_Collapse"
+        severity = "SEVERE"
+
+    return {
+        "failure_mode": mode,
+        "severity": severity,
+        "flags": {
+            "card_a_curl_elevated": bool(a_curl_high),
+            "card_a_harm_elevated": bool(a_harm_high),
+            "card_b_ghost_elevated": bool(b_high),
+            "dynamic_scene_detected": bool(dyn_high),
+        },
+    }
+
+
+# =============================================================================
 # 4. Synthetic 5-Scenario Mathematical Self-Test
 # =============================================================================
 def run_self_test(out_dir: Path):

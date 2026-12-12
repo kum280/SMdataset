@@ -219,14 +219,15 @@ def stitch_submaps_metric(prim: list, is_metric: bool, pose_conv: str,
     Returns (list_of_metric_submap_clouds, merged_metric_cloud).
     """
     per_sub_norm = []
-    # Estimate per-submap scale norm (1.0 for metric LiDAR; floor_height->1.35m for mono)
+    # Estimate per-submap metric-equivalent scale norm for fair MME/MPV/Thickness baseline comparison:
+    # Metric LiDAR -> 1.0; Monocular -> interior scene depth z_med -> 3.0m (platform-agnostic!)
     s_norms = []
     for x in prim:
         s_n = 1.0
         if not is_metric:
-            st = runner.estimate_submap_floor_stats(x["pts"], x["p"], x["R"], pose_convention=pose_conv)
-            if st is not None and st["floor_height"] > 0.05:
-                s_n = 1.35 / st["floor_height"]
+            z_med = cardB.estimate_median_scene_depth(x["pts"], x["p"])
+            if z_med > 1e-4:
+                s_n = 3.0 / z_med
         s_norms.append(s_n)
         per_sub_norm.append(x["pts"] * s_n)
 
@@ -415,10 +416,10 @@ def _build_synthetic_clean_corridor():
     has ~0% Ghost Sheets, and 10s temporal overlaps satisfy extract_symmetric_weyl_edge.
     """
     rng = np.random.default_rng(123)
-    # Regular 14cm surface grid on floor, ceiling, left/right walls over X in [0, 60]
-    xs_g = np.arange(0.0, 60.0, 0.22)
-    ys_g = np.arange(-1.8, 1.81, 0.22)
-    zs_g = np.arange(0.0, 2.81, 0.22)
+    # Regular 15cm surface grid on floor, ceiling, left/right walls over X in [0, 60]
+    xs_g = np.arange(0.0, 60.0, 0.15)
+    ys_g = np.arange(-1.8, 1.81, 0.15)
+    zs_g = np.arange(0.0, 2.81, 0.15)
     # Floor & Ceiling
     Xf, Yf = np.meshgrid(xs_g, ys_g, indexing="ij")
     floor_pts = np.column_stack([Xf.ravel(), Yf.ravel(), np.zeros(Xf.size)])
@@ -601,21 +602,29 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
         pts_b_in_a = (s_ba * (R_ba @ b["pts"].T).T) + t_ba
         pb_in_a = (s_ba * (R_ba @ b["p"].T).T) + t_ba
         Rb_in_a = np.einsum("ij,njk->nik", R_ba, b["R"])
-        s_norm = 1.0
-        if not is_metric:
-            st_a = fl_stats[k]
-            if st_a is not None and st_a["floor_height"] > 0.05:
-                s_norm = 1.35 / st_a["floor_height"]
+        # V2: Monocular uses 100% scale-free median scene depth normalization (no 1.35m floor assumption!)
         rep = cardB.evaluate_topology_of_disagreement(
-            a["pts"] * s_norm, a["p"] * s_norm, a["R"],
-            pts_b_in_a * s_norm, pb_in_a * s_norm, Rb_in_a,
+            a["pts"], a["p"], a["R"],
+            pts_b_in_a, pb_in_a, Rb_in_a,
             tau_disagree=0.14, pose_convention=pose_conv,
+            scale_mode="metric" if is_metric else "depth_free",
         )
         if rep.get("valid"):
             pair_reps.append(rep)
 
     ghost_pct = float(np.mean([r["ghost_sheet_ratio_pct"] for r in pair_reps])) if pair_reps else 0.0
+    ghost_auc_pct = float(np.mean([r["ghost_filtration_auc_pct"] for r in pair_reps])) if pair_reps else 0.0
+    ghost_gap_rel = float(np.mean([r["ghost_gap_rel_pct_zmed"] for r in pair_reps])) if pair_reps else 0.0
+    dyn_pct = float(np.mean([r["dynamic_blob_ratio_pct"] for r in pair_reps])) if pair_reps else 0.0
     raw_dis_pct = float(np.mean([r["raw_disagree_rate_pct"] for r in pair_reps])) if pair_reps else 0.0
+
+    k_curl = float(hodge.get("K_weyl_curl_pct", 0.0))
+    h_harm = float(hodge.get("H_weyl_harm_pct", 0.0))
+    k_riem = float(hodge.get("K_riem_curl_rms_deg", 0.0))
+    diag = cardA.classify_slam_failure_mode(
+        k_weyl_curl_pct=k_curl, h_weyl_harm_pct=h_harm, k_riem_deg=k_riem,
+        ghost_ratio_pct=ghost_pct, dynamic_blob_pct=dyn_pct,
+    )
 
     # Local baselines on merged map (and mean single-submap)
     per_sub, merged = stitch_submaps_metric(prim, is_metric=is_metric, pose_conv=pose_conv, voxel_out=0.08 if _ScipyKDTree is None else 0.05)
@@ -624,12 +633,18 @@ def _eval_perturbed_suite(prim: list, bridges: list, pose_conv: str, is_metric: 
     s_base = compute_local_gtfree_baselines(per_sub[1], radius=0.45 if _ScipyKDTree is None else 0.30, voxel_size=0.08 if _ScipyKDTree is None else 0.05, max_samples=n_s)
 
     return {
-        "K_weyl_curl_pct": round(float(hodge.get("K_weyl_curl_pct", 0.0)), 3),
-        "K_riem_deg": round(float(hodge.get("K_riem_curl_rms_deg", 0.0)), 3),
+        "K_weyl_curl_pct": round(k_curl, 3),
+        "H_weyl_harm_pct": round(h_harm, 3),
+        "K_riem_deg": round(k_riem, 3),
         "wheel_beta_pct": round(float(wheel.get("beta_hat_pct_per_submap", 0.0)), 3),
         "wheel_beta_abs_pct": round(abs(float(wheel.get("beta_hat_pct_per_submap", 0.0))), 3),
         "ghost_sheet_pct": round(ghost_pct, 3),
+        "ghost_filtration_auc_pct": round(ghost_auc_pct, 3),
+        "ghost_gap_rel_pct_zmed": round(ghost_gap_rel, 3),
+        "dynamic_blob_pct": round(dyn_pct, 3),
         "raw_disagree_pct": round(raw_dis_pct, 3),
+        "failure_mode": diag["failure_mode"],
+        "severity": diag["severity"],
         "merged_mme": m_base["mme"],
         "merged_mpv_cm2": m_base["mpv_cm2"],
         "merged_thick_cm": m_base["thickness_med_cm"],
