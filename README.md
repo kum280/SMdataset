@@ -1,71 +1,103 @@
-# Submap SLAM Fusion (FAST-LIVO2 + DROID-SLAM + MASt3R-SLAM)
+# WeylTopo — Ground-Truth-Free 3D SLAM Failure Diagnosis
 
-긴 실내 시퀀스를 한 번에 SLAM할 때 발생하는 **스케일 드리프트, 180° 턴 피치/요 붕괴, 12GB GPU VRAM OOM** 문제를 해결하기 위한 **Turn-Aware Overlapping Submap + Visual Bridge + 6-DoF/ICP 전역 최적화** 파이프라인입니다.
+**WeylTopo**는 LiDAR GT나 MoCap 없이, **100% 단일 SLAM 독립(Zero-Fusion · Zero-GT)** 으로 3D SLAM 지도의 전역 스케일·회전 드리프트와 국소 구조 붕괴(이중 바닥·이중 벽)를 자동 진단하는 대수적 위상수학 기반 평가 프레임워크입니다.
+
+> 상세 수학 명세: [`METRIC_DESIGN_V2.md`](METRIC_DESIGN_V2.md) · Phase 2 실행 계획: [`NEXT_EXPERIMENT_PLAN_PHASE2.md`](NEXT_EXPERIMENT_PLAN_PHASE2.md)
 
 ---
 
-## 핵심 아키텍처 (V3 Pipeline)
+## 핵심 아키텍처 (WeylTopo V2 — 3-Core-Axis Suite)
 
 ```text
-[하드웨어 동기화 RGB + Livox LiDAR + IMU]
+[단일 SLAM 입력 (LiDAR-Inertial / Monocular Optical-Flow / 3D Vision ViT — 융합 0%)]
    │
-   ├─► 1. 이동거리 기반 + 회전 구간 회피 서브맵 분할 (Turn-Aware Overlapping Submaps)
-   │      • FAST-LIVO2 궤적 거리 기준 분할 (33~40% overlap)
-   │      • 180° 급회전 구간은 서브맵 내부 붕괴 방지를 위해 경계 분리
+   ├─► 1. 겹치는 서브맵 피복 U = {U_0, ..., U_{M-1}} (3-Overlap Sliding Window / Bridges)
+   │      • 스케일 자유 내부 깊이 정규화 (z_med): 플랫폼·센서·임의 단안 스케일에 완전 불변
    │
-   ├─► 2. 3종 SLAM 서브맵별 독립 실행
-   │      • FAST-LIVO2 (Docker ROS1): 절대 스케일(Metric) + 로컬 기하 백본
-   │      • DROID-SLAM (CUDA): 연속 로컬 궤적 + 180° 턴 Visual Bridge
-   │      • MASt3R-SLAM (CUDA): 강력한 3D 구조 prior + 시점 변화 브릿지
+   ├─► 2. Card A — 3-Component Discrete Weyl-Riemann Hodge Decomposition
+   │      • Exact Gauge (제거 가능한 단안 스케일 자유도)
+   │      • Core Axis 2: Weyl Scale Curl K_weyl (%) & Riemann Rotation Curl K_riem (deg)
+   │      • Core Axis 3: Weyl Harmonic H_weyl (%) — 미폐합 공간 재방문 루프 홀로노미 (beta_1 >= 1)
    │
-   ├─► 3. 하이브리드 전역 최적화
-   │      • Visual Bridge (DROID/MASt3R 0.3° 정밀도)로 턴 구간 앞뒤 X축 고정
-   │      • 다중 비인접 LiDAR 루프 클로저 ICP + 전역 SE(3) Pose Graph Optimization
-   │      • RANSAC 바닥 평면 수평 보정 (Floor Leveling → Z_floor = 0.0m)
+   ├─► 3. Card B — Scale-Free Topology of Disagreement
+   │      • 상호 가시성 프러스텀 마스킹 + 대칭 불일치 집합 D_ij (정적 건축물 자동 상쇄)
+   │      • 3D H_0 연결성분 + Weinmann PCA 형상 분류 (2D 슬라이스 없음 → 3D 기울기 완전 불변)
+   │      • Core Axis 1: Ghost Sheet Ratio (%) / Multi-Scale Filtration AUC / Ghost Gap
+   │      • Auxiliary: Dynamic Blobs (보행자 등 동적 객체 자동 분리)
    │
-   └─► 4. 6-DoF 자세 결합 Sim(3) + 3D Cloud-to-LiDAR ICP
-          • 직선 복도의 1D Roll 퇴화(9°~45° 틀어짐)를 카메라 자세(6-DoF)로 완전 제거
-          • CloudCompare 검수용 개별 서브맵 및 통합(merged) PCD 출력
+   └─► 4. 자동 2×2 실패 모드 진단 (Healthy / Healthy_Dynamic / Early_Drift / Local_Tear / Severe_Collapse)
 ```
 
 ---
 
-## 실험 결과 요약 (Full Single-Run Before vs Submap V3 After)
+## 주요 실험 결과 (100% Zero-Fusion, Zero-GT)
 
-| 데이터셋 | 알고리즘 | 지표 | 한 번에 실행 (Before) | 서브맵 최적화 (After) | 개선 효과 |
-| :--- | :--- | :--- | :---: | :---: | :--- |
-| **`1116`**<br>(57m 직선 복도, 오픈루프) | **DROID** | ATE / 3D 중앙 / `<15cm` | `9.6 cm` / `2.9 cm` / `94.0%` | **`3.4 cm` / `2.2 cm` / `97.2%`** | ATE **2.8배 감소**, Roll `9°→0.4°` |
-| | **MASt3R** | ATE / 3D 중앙 / `<15cm` | `38.2 cm` / `3.3 cm` / `92.1%` | **`6.7 cm` / `2.1 cm` / `98.2%`** | ATE **5.7배 감소**, Roll `15.6°→0.4°` |
-| **`계단 (stairs)`**<br>(33m 실내 계단) | **DROID** | 3D 중앙 / P90 / `<15cm` | `97.9 cm` / `3.31 m` / `13.2%` | **`3.4 cm` / `0.82 m` / `73.5%`** | 3D 중앙오차 **29배 감소** |
-| | **MASt3R** | ATE / 완주율 / `<15cm` | `1.50 m` / 후반 25% 붕괴 | **`0.53 m` / 100% 완주 / `78.1%`** | Cholesky 붕괴 회피 |
-| **`루프 (loop)`**<br>(114.5m 왕복 복도) | **FAST-LIVO2** | Z 드리프트 / 왕복 벽 일치도 | `18.22 m` / 수 m 두 갈래 | **`0.225 m` / 중앙 `1.90 cm`** | **Z축 81배 감소**, `dY=0.00m` |
-| | **DROID** | ATE / 3D 중앙 / P90 / `<15cm` | `1.48 m` / `1.22 m` / `7.25 m` / `9.6%` | **`3.7 cm` / `2.1 cm` / `7.6 cm` / `96.8%`** | ATE **40배**, P90 **95배 감소** |
-| | **MASt3R** | 완주율 / ATE / 3D 중앙 / `<15cm` | 12GB VRAM OOM (완주 불가) | **100% / `9.5 cm` / `2.1 cm` / `97.7%`** | OOM·턴 이중벽 완전 해결 |
+### 1. Card A — 3-Component Discrete Weyl-Riemann Hodge (`1116` · `library1` · `roof` · `seoul_1`)
 
-| **`르상1 (renaissance1)`**<br>(210m 2층 대형 홀·3루프) | **DROID** | ATE / 3D 중앙 / P90 / `<15cm` | `1.42 m` / `25.4 cm` / `1.09 m` / `33.6%` | **`9.0 cm` / `3.3 cm` / `21.1 cm` / `86.4%`** | **2.55× 스케일 드리프트 제거** (ATE 16배↓) |
-| | **MASt3R** | 완주율 / ATE / 3D 중앙 / `<15cm` | 12GB VRAM OOM (1,957f 불가) | **100% / `18.7 cm` / `5.0 cm` / `79.1%`** | 2개 층·210m 전 구간 완주 |
+모든 12개 시퀀스에서 3성분 직교성(`Orthogonality Max <= 5.2e-15`)을 만족하며, GT 없이 각 환경의 SLAM 품질 순위와 5Hz 저주파 열화(`library1`), 대형 339m 루프 스케일 붕괴(`seoul_1` MASt3R)를 정확히 판별합니다.
 
-### 범용 GT-Free 벤치마크 (`1116` · `루프` · `르상1` 통합)
+| Target | Loop | $\beta_1$ | $K_{\text{weyl}}$ Curl (%) ↓ | $H_{\text{weyl}}$ Harm (%) ↓ | $K_{\text{riem}}$ (deg) ↓ | Revisit ICP $s_{\text{sym}}$ (inl%) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `1116_fastlivo2` | open | 0 | **0.12%** | 0.00% | 0.19° | - |
+| `1116_droid` | open | 0 | 0.13% | 0.00% | **0.12°** | - |
+| `1116_mast3r` | open | 0 | 0.23% | 0.00% | 0.59° | - |
+| `library1_mast3r` (5Hz) | open | 0 | **2.77%** | 0.00% | **2.05°** | - |
+| `library1_droid` (5Hz) | open | 0 | 14.93% | 0.00% | 2.27° | - |
+| `library1_fastlivo2` (5Hz) | open | 0 | 30.51% | 0.00% | 8.58° | - |
+| `roof_fastlivo2` | closed | 1 | 0.51% | **0.07%** | 7.00° | 0.998 (98%) |
+| `roof_droid` | closed | 1 | **0.38%** | 0.11% | **0.25°** | 1.013 (100%) |
+| `roof_mast3r` | closed | 1 | 0.87% | 1.70% | 0.93° | 1.180 (100%) |
+| `seoul_1_fastlivo2` | closed | 1 | **0.11%** | **0.14%** | **0.19°** | 0.991 (100%) |
+| `seoul_1_droid` | closed | 1 | 0.67% | 1.18% | 1.43° | 1.699 (96%) |
+| `seoul_1_mast3r` | closed | 1 | 0.98% | **10.24%** | 1.10° | 1.234 (92%) |
 
-| 맵 | DROID MME (Before→After) | DROID 벽 두께 (Before→After) | 3종 합의도 `FAST↔DROID` (Before→After) | 3종 합의도 `DROID↔MASt3R` (Before→After) |
+> 상세 리포트: [`results/card_a_hodge_3comp/hodge_3comp_summary.md`](results/card_a_hodge_3comp/hodge_3comp_summary.md)
+
+---
+
+### 2. Phase 2A/2B — 기존 GT-Free 지표(MME · MPV · Thickness · MOM) 대비 우위 검증
+
+#### A. 실제 6개 실내 환경 대조 (`phase2_baselines_summary.md`)
+- **`library1` (5Hz)**: 기존 국소 지표(`Merged MME`, `MPV`, `SurfThick`, `MOM`)는 **4개 전부 완전히 붕괴된 DROID를 1등으로 오판**했지만, `WeylTopo Ghost %`는 **`MASt3R (10.65%) < FAST-LIVO2 (21.46%) < DROID (40.67%)`** 로 정확히 판별했습니다.
+- **`Eohakdang_roof`**: 기존 4개 지표가 모두 붕괴된 MASt3R을 최상위로 오판한 반면, `WeylTopo Ghost %`는 **`FAST-LIVO2 (2.03%) < DROID (11.57%) < MASt3R (23.76%)`** 로 정확히 분리했습니다.
+- **`seoul_1` (339m 서울역 대합실)**: `-9.8m` 기울어진 `FAST-LIVO2 raw (3.69%)`와 수평 보정본 `leveled (3.78%)`이 거의 동일한 점수로 3D 기울기 불변성을 입증했고, 대합실 보행자 574개(`Dyn 1.24%`)를 구조 오류에서 자동 분리했습니다.
+
+#### B. 제어 섭동 스트레스 테스트 (`1116_fastlivo2`, Spearman $\rho$ / Kendall $\tau$)
+
+| 섭동 축 (Injected Error) | **WeylTopo Card A** | **WeylTopo Card B (`Ghost %`)** | Merged MME | Merged SurfThick |
 | :--- | :---: | :---: | :---: | :---: |
-| **`1116`** (57m 복도) | `-5.15 → -5.33` | `2.95 → 2.73 cm` | `8.60 → 2.57 cm` (`89.1%`) | `4.66 → 2.31 cm` (`96.2%`) |
-| **`루프`** (115m 왕복) | `-5.14 → -5.31` | `3.18 → 3.00 cm` | `204.2 → 2.44 cm` (`88.6%`) | `374.9 → 2.26 cm` (`96.2%`) |
-| **`르상1`** (210m 2층 홀) | `-4.80 → -5.05` | `3.19 → 3.08 cm` | `24.64 → 4.28 cm` (`78.2%`) | `OOM → 4.15 cm` (`81.2%`) |
+| **Scale Drift (`0–18% / sub`)** | Curl: **1.000** / 1.000 | 0.762 / 0.571 | 0.976 / 0.929 | 1.000 / 1.000 |
+| **Rotation Drift (`0–8° / sub`)** | $K_{\text{riem}}$: **1.000** / 1.000 | **0.943** / 0.867 | 0.486 / 0.333 | 0.486 / 0.333 |
+| **Tracking Jump (`0–80 cm`)** | — | **0.893** / 0.809 | 0.143 / 0.238 *(25cm↑ 역전)* | 0.214 / 0.333 *(25cm↑ 역전)* |
 
-### 시각적 검증 결과
+- **3D Tilt Invariance (`8.0°` 전역 기울기)**: `K_riem = 0.01°`, `Ghost = 2.61%` (완전 불변)
+- **Global Constant Scale Null-Space (`0.70×`)**: `K_weyl = 0.08%`, `Ghost = 2.00%` (외부 스케일 사전정보 없이 관측 불가능한 게이지 자유도 정직 검증)
 
-#### 범용 GT-Free 메트릭 3개 환경 통합 비교
-![GT-Free Benchmark](results/gt_free_benchmark_summary.png)
+![Phase 2B Sensitivity Curves](results/phase2_baselines_sensitivity/phase2_sensitivity_curves.png)
 
-#### `르상1` (210m 2층 대형 홀) Before vs V4 After
-![Renaissance1 Comparison](results/renaissance1/before_vs_after_comparison.png)
+> 상세 리포트: [`results/phase2_baselines_sensitivity/phase2_baselines_summary.md`](results/phase2_baselines_sensitivity/phase2_baselines_summary.md) · [`results/phase2_baselines_sensitivity/phase2_sensitivity_summary.md`](results/phase2_baselines_sensitivity/phase2_sensitivity_summary.md)
 
-#### `루프` V3 단면 검증 (XY / XZ / YZ X=15m, 30m, 45m)
-![Roof V3 Cross Section](results/loop/roof_v3_cross_section_check.png)
+#### C. Card B 3-View 고스트 시트 시각화 예시 (`seoul_1`)
+![seoul_1 FAST-LIVO2 Card B](results/card_ab_seoul1/seoul_1_fastlivo2_raw_cardB_3view.png)
+![seoul_1 MASt3R Card B](results/card_ab_seoul1/seoul_1_mast3r_cardB_3view.png)
 
-#### `1116` Before vs After 비교
-![1116 Comparison](results/1116/before_vs_after_comparison.png)
+---
+
+## 빠른 실행 (Self-Tests & Phase 2)
+
+```bash
+# 1. 단위 자가 검증 (외부 데이터 없이 5초 내 실행)
+python3 scripts/09_weyl_hodge_scale_eval.py --self-test --out-dir /tmp/weyl_selftest
+python3 scripts/10_topology_of_disagreement.py --self-test --out-dir /tmp/disagree_selftest
+python3 scripts/13_run_next_experiment_plan.py --self-test-revisit
+python3 scripts/14_phase2_baselines_and_sensitivity.py --self-test
+python3 scripts/15_phase2_external_gt_eval.py --self-test
+
+# 2. Phase 2 실행 (P2-1 Revisit ICP / P2-2 Baselines & Stress Test / P2-3 External True-GT)
+python3 scripts/13_run_next_experiment_plan.py --task 3
+python3 scripts/14_phase2_baselines_and_sensitivity.py --mode all
+python3 scripts/15_phase2_external_gt_eval.py --auto-root /home/jiji/Desktop/external_gt_bench --out-dir results/phase2_external_gt
+```
 
 ---
 
@@ -73,21 +105,34 @@
 
 ```text
 SMdataset/
+├── README.md                                  # WeylTopo V2 프로젝트 개요 및 핵심 결과
+├── METRIC_DESIGN_V2.md                        # WeylTopo V2 공식 수학·알고리즘 명세
+├── NEXT_EXPERIMENT_PLAN_PHASE2.md             # Phase 2 검증(외부 True-GT 포함) 실행 가이드
 ├── configs/
-│   ├── smhandheld.yaml                 # FAST-LIVO2 센서 및 외부 파라미터(Rcl, Pcl, extrinsic_T)
-│   └── smhandheld_mast3r_calib.yaml    # MASt3R-SLAM 핀홀 캘리브레이션
+│   ├── smhandheld.yaml                        # FAST-LIVO2 LiDAR-Visual-Inertial 파라미터
+│   ├── smhandheld_lio_only.yaml               # 순수 LiDAR-Inertial(img_en: 0) 비교군 설정
+│   └── smhandheld_mast3r_calib.yaml           # MASt3R-SLAM 핀홀 캘리브레이션
 ├── scripts/
-│   ├── 01_plan_submaps.py              # 이동거리 기반 겹치는 서브맵 분할 계획
-│   ├── 02_run_fastlivo2_submaps.py     # FAST-LIVO2 Docker 서브맵 배치 실행
-│   ├── 03_run_droid_submaps.py         # DROID-SLAM 서브맵 실행 및 필터링 PCD 추출
-│   ├── 04_run_mast3r_submaps.py        # MASt3R-SLAM 단일 프로세스 모델 재사용 배치 실행
-│   ├── 05_run_mast3r_full.py           # MASt3R-SLAM Full 단일 실행 기준선(Baseline)
-│   ├── 06_optimize_and_export.py       # 6-DoF Sim(3) + 3D ICP 및 Before/After 비교 출력
-│   └── 07_optimize_roof_v3.py          # V3 Turn-Aware + Visual Bridge + Loop ICP + 수평 보정
-└── results/
-    ├── 1116/                           # JSON 정량 리포트 및 비교 그래프
-    ├── stairs/
-    └── loop/
+│   ├── 06_optimize_and_export.py              # 공통 PCD / 궤적 유틸리티
+│   ├── 09_weyl_hodge_scale_eval.py            # Card A: 3-Component Weyl-Riemann Hodge + 3-Overlap Protocol
+│   ├── 10_topology_of_disagreement.py         # Card B: Scale-Free Topology of Disagreement + Filtration AUC
+│   ├── 11_build_full_cardb_merged_pcds.py     # Card B CloudCompare Z-up RGB PCD 생성기
+│   ├── 12_render_cardb_pcd_snapshots.py       # Card B 3-View 스냅샷 렌더러
+│   ├── 13_run_next_experiment_plan.py         # Card A/B & Reciprocal-Overlap Revisit ICP 실행기
+│   ├── 14_phase2_baselines_and_sensitivity.py # Phase 2A(GT-free 비교군) & 2B(섭동 스트레스 테스트)
+│   ├── 15_phase2_external_gt_eval.py          # Phase 2C(외부 공개 데이터셋 True-GT 상관 검증)
+│   ├── 16a_run_tum_droid.py                   # TUM RGB-D DROID-SLAM(RGB-D & Mono) 배치 실행기
+│   ├── 16b_run_tum_mast3r.py                  # TUM RGB-D MASt3R-SLAM 배치 실행기
+│   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
+├── results/
+│   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과
+│   ├── card_ab/                               # 1116 / roof / Renaissance1 / ch_5th Card A/B 결과
+│   ├── card_ab_library1/                      # library1 (5Hz) Card A/B 결과 및 3-View 이미지
+│   ├── card_ab_seoul1/                        # seoul_1 (339m) Card A/B 결과 및 3-View 이미지
+│   └── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
+└── archive/
+    ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
+    └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
 ```
 
-> 대용량 포인트클라우드(`.pcd`), ROS bag(`.bag`), 모델 가중치(`.pth`)는 `.gitignore`로 제외되어 있습니다.
+> 대용량 포인트클라우드(`.pcd`), ROS bag(`.bag`, `.db3`), 모델 가중치(`.pth`)는 `.gitignore`로 제외되어 있습니다.
