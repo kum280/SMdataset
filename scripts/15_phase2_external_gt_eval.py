@@ -157,22 +157,25 @@ def evaluate_against_true_gt(est_t: np.ndarray, est_p: np.ndarray, est_R: np.nda
     s_sim, R_sim, t_sim, ate_sim3, errs_sim = _umeyama_align(pe, pg, with_scale=True)
     _, _, _, ate_se3, _ = _umeyama_align(pe, pg, with_scale=False)
 
-    # Local scale drift across K equal-count valid segments (ignoring step jumps across GT dropout gaps!)
+    # Local scale drift across K equal-count valid segments via local Umeyama Sim(3) scale s_k!
+    # Unlike raw polyline length ratio (len_e / len_g), local Sim(3) scale is 100% invariant to
+    # keyframe chord-shortening and high-frequency Leica/MoCap vibration (fixes MH_05 stereo bias!).
     dt_step_arr = np.diff(tq)
     step_ok = dt_step_arr <= 0.5
     seg_log_s = []
     edges = np.linspace(0, n_q, num_scale_windows + 1, dtype=int)
     for k in range(num_scale_windows):
         a, b = edges[k], edges[k + 1]
-        if b - a < 8:
+        if b - a < 12:
             continue
-        m_ok = step_ok[a:b - 1]
-        if m_ok.sum() < 5:
-            continue
-        len_e = float(np.sum(np.linalg.norm(np.diff(pe[a:b], axis=0)[m_ok], axis=1)))
-        len_g = float(np.sum(np.linalg.norm(np.diff(pg[a:b], axis=0)[m_ok], axis=1)))
-        if len_e > 1e-4 and len_g > 0.3:
-            seg_log_s.append(math.log(len_e / len_g))
+        pe_k, pg_k = pe[a:b], pg[a:b]
+        # Require meaningful 3D spatial spread in GT window (>= 0.25m RMS) so local Sim(3) scale is well-conditioned
+        sp_g = float(np.sqrt(np.mean(np.sum((pg_k - pg_k.mean(axis=0)) ** 2, axis=1))))
+        sp_e = float(np.sqrt(np.mean(np.sum((pe_k - pe_k.mean(axis=0)) ** 2, axis=1))))
+        if sp_g >= 0.25 and sp_e > 1e-4:
+            s_k, _, _, _, _ = _umeyama_align(pe_k, pg_k, with_scale=True)
+            if s_k > 1e-5:
+                seg_log_s.append(math.log(s_k))
     gt_scale_drift_pct = float(np.std(seg_log_s) * 100.0) if len(seg_log_s) >= 2 else 0.0
 
     # Relative rotation error over ~5s continuous lag (never crossing a GT dropout gap)

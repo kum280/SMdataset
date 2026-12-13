@@ -141,9 +141,12 @@ def evaluate_4slam_comparison():
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
     ]
     for r in rows:
+        has_tri = r.get("num_bridges", 0) > 0 or r["K_weyl_curl_pct"] > 0 or r["K_riem_deg"] > 0
+        curl_s = f"{r['K_weyl_curl_pct']:.2f}%" if has_tri else "—"
+        riem_s = f"{r['K_riem_deg']:.2f}°" if has_tri else "—"
         lines.append(
             f"| `{r['scene']}` | `{r['slam']}` | **{r['ghost_sheet_pct']:.2f}%** | **{r['ghost_filtration_auc_pct']:.2f}%** | "
-            f"{r['ghost_gap_rel_pct_zmed']:.1f}% | {r['K_weyl_curl_pct']:.2f}% | {r['K_riem_deg']:.2f}° | "
+            f"{r['ghost_gap_rel_pct_zmed']:.1f}% | {curl_s} | {riem_s} | "
             f"{r['sim3_defect_pct']:.2f}% | `{r['failure_mode']}` |"
         )
     (OUT_RES / "smdataset_4slam_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
