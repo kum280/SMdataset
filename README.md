@@ -22,8 +22,8 @@
    ├─► 3. Card B — Scale-Free Topology of Disagreement
    │      • 상호 가시성 프러스텀 마스킹 + 대칭 불일치 집합 D_ij (정적 건축물 자동 상쇄)
    │      • 3D H_0 연결성분 + Weinmann PCA 형상 분류 (2D 슬라이스 없음 → 3D 기울기 완전 불변)
-   │      • Core Axis 1: Ghost Sheet Ratio (%) / Multi-Scale Filtration AUC / Ghost Gap
-   │      • Auxiliary: Dynamic Blobs (보행자 등 동적 객체 자동 분리)
+   │      • Core Axis 1: Structural Ghost Sheet Ratio (%) / Multi-Scale Filtration AUC / Ghost Gap
+   │      • Auxiliary: Transient / Dynamic Ghost (%) (비정적 동적 잔상·클러터 비율 분리 — 인물 수 미집계)
    │
    └─► 4. 자동 2×2 실패 모드 진단 (Healthy / Healthy_Dynamic / Early_Drift / Local_Tear / Severe_Collapse)
 ```
@@ -60,7 +60,7 @@
 #### A. 실제 6개 실내 환경 대조 (`phase2_baselines_summary.md`)
 - **`library1` (5Hz)**: 기존 국소 지표(`Merged MME`, `MPV`, `SurfThick`, `MOM`)는 **4개 전부 완전히 붕괴된 DROID를 1등으로 오판**했지만, `WeylTopo Ghost %`는 **`MASt3R (10.65%) < FAST-LIVO2 (21.46%) < DROID (40.67%)`** 로 정확히 판별했습니다.
 - **`Eohakdang_roof`**: 기존 4개 지표가 모두 붕괴된 MASt3R을 최상위로 오판한 반면, `WeylTopo Ghost %`는 **`FAST-LIVO2 (2.03%) < DROID (11.57%) < MASt3R (23.76%)`** 로 정확히 분리했습니다.
-- **`seoul_1` (339m 서울역 대합실)**: `-9.8m` 기울어진 `FAST-LIVO2 raw (3.69%)`와 수평 보정본 `leveled (3.78%)`이 거의 동일한 점수로 3D 기울기 불변성을 입증했고, 대합실 보행자 574개(`Dyn 1.24%`)를 구조 오류에서 자동 분리했습니다.
+- **`seoul_1` (339m 서울역 대합실)**: `-9.8m` 기울어진 `FAST-LIVO2 raw (3.69%)`와 수평 보정본 `leveled (3.78%)`이 거의 동일한 점수로 3D 기울기 불변성을 입증했고, 대합실 동적·일시 잔상(`Transient/Dynamic Ghost 1.24%`)을 구조적 고스트(`Structural Ghost`)에서 자동 분리했습니다. *(※ 44런 검증에서 `Dynamic`을 `Ghost`에 합치면 `EuRoC ρ_Scale`이 `+0.630 → +0.436`으로 급락하여 형상 분리의 필수성을 실증 — `Dynamic` 단독은 고해상도 정상 SLAM에서 더 많이 검출되어 `-0.756` 음의 상관)*
 
 #### B. 제어 섭동 스트레스 테스트 (`1116_fastlivo2`, Spearman $\rho$ / Kendall $\tau$)
 
@@ -151,28 +151,35 @@
 
 ---
 
-### 5. Phase 4 — Zero-GT 자동 서브맵 분할 기준 검증 (`M3`: 무차원 시야 변화량)
+### 5. Phase 4 — Zero-GT 자동 서브맵 분할 3자 정면 검증 (`Legacy` vs `M3` vs `M4`, 전체 44 Runs)
 
-기존의 고정 시간(`W`초) 분할은 짧은 시퀀스(30–45초), 긴 주행(10분+), 중간 정지 구간, 속도 차이(보행·드론·차량)에 취약합니다. 이를 해결하기 위해 SLAM 실행 전 원본 입력만으로 계산하는 **무차원 시야 변화량(Dimensionless Scene Turnover, `M3`)** 자동 분할 규칙을 수립·검증했습니다:
+기존의 수동/고정 시간(`Legacy`) 분할 한계를 돌파하기 위해 **100% SLAM-독립(Pre-SLAM) 자동 분할 방식 2종**을 설계하고, 11개 외부 True-GT 시퀀스 × 4 SLAM = **전체 44런(각 44개 CloudCompare 컬러 `.pcd` 포함)**으로 정면 비교했습니다:
 
-$$\Delta u(t) = \frac{\|\Delta p(t)\|}{D_{\text{med}}(t)} + \frac{\|\Delta \theta(t)\|}{\text{FOV}} \;\approx\; \frac{\text{P75}(\|\mathbf{v}_{\text{flow}}\|)}{f \cdot \text{FOV}_{\text{diag}}} \quad [\text{FOV units}]$$
+1. **`M3` (무차원 시야 변화량, Optical-Flow FOV Turnover)**:
+   $$\Delta u(t) = \frac{\|\Delta p(t)\|}{D_{\text{med}}(t)} + \frac{\|\Delta \theta(t)\|}{\text{FOV}} \;\approx\; \frac{\text{P75}(\|\mathbf{v}_{\text{flow}}\|)}{f \cdot \text{FOV}_{\text{diag}}} \quad [\text{FOV units}]$$
+   - 10개 완전 GT 시퀀스에서 광학 흐름 누적량 `U_total` vs 실제 3D GT 변화량 `ψ_GT` → **Spearman $\rho = +0.988$ ($p < 0.0001$)**.
+2. **`M4` (순수 원시 측정값 기반 위상 앵커 컷, Raw-Measurement Topological Anchor Good-Cover — 신규 제안)**:
+   - **SLAM 프론트엔드·특징점 매칭·광류 ZERO**: 원본 영상의 **선명도(블러 배제) + 4×4 공간 그래디언트 엔트로피(흰 벽 배제) + 조명 불변 원시 그래디언트 기술자 지오데식 연결성**만으로 앵커 신뢰도 $\mathrm{AnchorScore}(t)$를 계산.
+   - 모든 서브맵 경계와 이음새를 $\mathrm{AnchorScore}(t)$ 극대점에 스냅(11개 시퀀스 전 구간 경계 신뢰도 **+15~30% 상승**)하여, 굴곡·회전 구간에서도 Leray **Good Cover** 조건을 만족하는 탄탄한 겹침 $U_i \cap U_{i+1}$을 자동 구성 (총 61개 서브맵).
 
-- **물리 검증 (10개 완전 GT 시퀀스, EuRoC+TUM)**: SLAM 전 광학 흐름 누적량 `U_total` vs 실제 3D GT 변화량 `ψ_GT` → **Spearman $\rho = +0.988$ ($p < 0.0001$)**, Pearson $r = +0.958$ (단순 시간은 $\rho = +0.503$, 비유의).
-- **16-Run 실측 A/B 대결 (4개 대표 시퀀스 × 4 SLAM, 기존 시간 분할 vs `M3` 자동 분할)**:
+#### A. 전체 44런 3자 정면 비교 (`Legacy` vs `M3` vs `M4`)
 
-| Metric | 기존 (시간 분할) $\rho_{\text{Scale}}$ | **`M3` (시야 변화량) $\rho_{\text{Scale}}$** | `EuRoC` $\rho_{\text{ATE}}$ (기존 → **`M3`**) | 기존↔`M3` 안정성 $\rho$ |
-| :--- | :---: | :---: | :---: | :---: |
-| **Card B Ghost (%)** | +0.568 (0.022) | **+0.662 (0.005)** | +0.850 → +0.731 | **+0.841** |
-| **Card B FiltAUC (%)** | +0.541 (0.030) | **+0.553 (0.026)** | +0.802 → +0.707 | **+0.932** |
-| **Card A Curl (%)** | +0.824 (0.000) | **+0.832 (0.000)** | +0.515 → **+0.802** | **+0.903** |
-| **Card A $K_{\text{riem}}$ (°)** | +0.400 (0.125) | **+0.588 (0.017)** | +0.659 → **+0.898** (PairAcc **100%**) | **+0.871** |
-| **Card A Sim3Defect (%)** | +0.609 (0.012) | **+0.744 (0.001)** | +0.419 → **+0.467** | **+0.938** |
+| 영역 / 지표 | `Legacy` (시간) | `M3` (광류 FOV) | **`M4` (원시 위상 앵커)** | 비고 |
+| :--- | :---: | :---: | :---: | :--- |
+| **통합 44런 `Composite` (`ρ_RelATE`)** | +0.679 (`p<0.0001`) | +0.679 (`p<0.0001`) | **+0.764 (`p<0.0001`)** | **`M4` 전체 1위 (+0.085 향상!)** |
+| **통합 44런 `Card A Curl` (`ρ_RelATE`)** | +0.257 (`p=0.092`) | +0.450 (`p=0.002`) | **+0.560 (`p=0.0001`)** | `M4`에서 Card A 유의성 대폭 상승 |
+| **통합 44런 `Card A K_riem` (`PairAcc ≥2cm`)** | 84.8% | 78.3% | **87.0% (40/46)** | **`M4` 최고 순위 정확도** |
+| **`EuRoC` 20런 `Composite` (`ρ_RelATE` / `ρ_ATE`)** | +0.688 / +0.634 | +0.642 / +0.577 | **+0.895 / +0.840** | **`M4` 메인 벤치마크 압도적 신기록!** |
+| **`EuRoC` 20런 `Card A Sim3Defect` (`PairAcc`)** | 90.5% (`ρ_ATE +0.411`) | 90.5% (`ρ_ATE +0.673`) | **100.0% (28/28, `ρ_ATE +0.802`)** | **28쌍 중 28쌍 100% 완벽 순위!** |
+| **`EuRoC` 20런 `Card A K_riem` (`PairAcc` / `ρ_ATE`)** | 95.2% / +0.742 | 90.5% / **+0.837** | **96.4% (27/28)** / +0.808 | `M3`·`M4` 모두 `Legacy` 압도 |
+| **`EuRoC` 20런 `Card B FiltAUC` (`PairAcc ≥2cm`)** | 85.7% | 85.7% | **90.5% (19/21)** | **`M4` 최고** |
+| **`TUM` 24런 `Card B Ghost` (`ρ_RelATE` / `ρ_Scale`)** | **+0.536** / +0.397 | +0.480 / **+0.442** | +0.334 / +0.222 | 2 m 초근거리 짧은 룸(38–46s)에선 `M3`가 유리 |
 
-- 통합 16런 `GT Scale Drift` 상관에서 **`M3`가 5전 5승**을 기록했고, 기존 방식과의 점수 일관성도 $\rho = 0.84 \sim 0.94$로 매우 높았습니다. 권장 최종 공식: $U_{\text{win}} = \mathrm{clip}(U_{\text{total}}/3,\; 3.0,\; 8.0)\;\text{FOV}$, $U_{\text{stride}} = U_{\text{win}}/3$ (+ 최소 창 길이 `min_dur = 18s`, `min_frames = 40`, $U_{\text{total}} < 3.5$ 시 `TOO_SHORT` 자동 판정).
+- **결론**: 대형 실주행·곡선·드론 환경(`EuRoC` 메인 벤치마크 및 통합 44런 `Composite`)에서는 **SLAM 기법 ZERO인 순수 원시 위상 앵커 컷(`M4`)이 압도적 1위**(`EuRoC Composite ρ_RelATE = +0.895`, `Sim3Defect 100.0% = 28/28`, 통합 44런 `Composite +0.764`)를 달성했습니다. 반면 2 m 책상 초근거리(`TUM`, 38–46s)에서는 `M3`(광류 FOV)가 세밀한 6분할로 `Ghost`/`Scale` 상관을 더 잘 유지합니다.
 
 ![Auto-Slicing Criteria Comparison](results/phase4_auto_slicing/auto_slicing_comparison.png)
 
-> 상세 리포트: [`results/phase4_auto_slicing/auto_slicing_comparison.md`](results/phase4_auto_slicing/auto_slicing_comparison.md) · [`results/phase4_auto_slicing/ab_slicing_head2head.md`](results/phase4_auto_slicing/ab_slicing_head2head.md)
+> 상세 리포트: [`results/phase4_m4_topo_44runs/phase4_legacy_vs_m3_vs_m4_44runs.md`](results/phase4_m4_topo_44runs/phase4_legacy_vs_m3_vs_m4_44runs.md) · [`results/phase4_m3_44runs/phase4_legacy_vs_m3_44runs.md`](results/phase4_m3_44runs/phase4_legacy_vs_m3_44runs.md) · [`results/phase4_auto_slicing/auto_slicing_comparison.md`](results/phase4_auto_slicing/auto_slicing_comparison.md)
 
 ---
 
@@ -248,6 +255,9 @@ SMdataset/
 │   ├── 19b_run_vggt_smdataset.py              # Phase 3 Bonus C4: SMdataset 4-SLAM 비교 실행기
 │   ├── 20_test_auto_slicing_criteria.py       # Phase 4: Zero-GT 자동 서브맵 분할 기준 3종 비교 (14 시퀀스)
 │   ├── 21_ab_slicing_full_eval.py             # Phase 4: 기존(시간) vs M3(시야 변화량) 16-Run 실측 A/B 대결
+│   ├── 22_benchmark_runtime_and_overhead.py   # Phase 3: 실측 CPU 런타임 벤치마크
+│   ├── 22_run_full_m3_44runs_and_pcds.py      # Phase 4: M3(광류 FOV) 전체 44런 + 44 PCD 배치 실행기
+│   ├── 23_run_full_m4_topo_anchor_44runs.py   # Phase 4: M4(순수 원시 측정 위상 앵커) 전체 44런 + 44 PCD + 3자 비교기
 │   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
 ├── results/
 │   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과 (V2.2)
@@ -257,8 +267,11 @@ SMdataset/
 │   ├── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
 │   ├── phase2_external_gt/                    # Phase 3 44개 런 (EuRoC 20 + TUM 24, 4 SLAMs) True-GT 결과
 │   ├── phase2_lio_ablation/                   # Phase 2 P2-4 LIVO vs LIO-only 센서 Ablation 결과
+│   ├── phase3_runtime_overhead/               # Phase 3 CPU 런타임 실측 결과
 │   ├── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
-│   └── phase4_auto_slicing/                   # Phase 4 M3 무차원 시야 변화량 자동 분할 검증 및 16-Run A/B 결과
+│   ├── phase4_auto_slicing/                   # Phase 4 자동 분할 물리 검증 및 16-Run A/B 결과
+│   ├── phase4_m3_44runs/                      # Phase 4 M3(광류 FOV) 전체 44런 결과 및 Legacy vs M3 비교표
+│   └── phase4_m4_topo_44runs/                 # Phase 4 M4(원시 위상 앵커) 전체 44런 결과 및 3자 비교표
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브

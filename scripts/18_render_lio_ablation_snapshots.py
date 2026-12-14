@@ -45,16 +45,32 @@ def build_colored_merged_cloud(label: str, prim_dirs: list, is_metric: bool, sav
     and merge static + ghost(red) + dynamic(cyan) + noise(yellow) into one Z-up RGB PCD!
     """
     loaded = []
-    for sid, d in prim_dirs:
-        tr = runner.find_first(d, runner.TRAJ_CANDIDATES, "*pose*.txt") or runner.find_first(d, [], "*traj*.txt")
-        pc = runner.find_first(d, runner.PCD_CANDIDATES, "*.pcd")
+    for item in prim_dirs:
+        if isinstance(item, dict):
+            sid = item.get("id", f"sub_{len(loaded):02d}")
+            tr = item.get("traj")
+            pc = item.get("pcd")
+            if (not tr or not pc) and item.get("dir"):
+                d = Path(item["dir"])
+                tr = tr or runner.find_first(d, runner.TRAJ_CANDIDATES, "*pose*.txt") or runner.find_first(d, [], "*traj*.txt")
+                pc = pc or runner.find_first(d, runner.PCD_CANDIDATES, "*.pcd")
+        else:
+            sid, d = item
+            d = Path(d)
+            tr = runner.find_first(d, runner.TRAJ_CANDIDATES, "*pose*.txt") or runner.find_first(d, [], "*traj*.txt")
+            pc = runner.find_first(d, runner.PCD_CANDIDATES, "*.pcd")
         if not tr or not pc:
             continue
-        t, p, R = runner.load_tum_traj(tr)
-        pts = cardB.read_pcd(pc)
+        t, p, R = runner.load_tum_traj(Path(tr))
+        pts = cardB.read_pcd(Path(pc))
+        if len(t) < 2 or len(pts) < 10:
+            continue
         if is_metric and len(pts) > 250000:
             pts = cardB.voxel_downsample(pts, 0.04)
         loaded.append({"id": sid, "t": t, "p": p, "R": R, "pts": pts})
+
+    if len(loaded) < 2:
+        raise ValueError(f"{label}: need >=2 valid submaps, got {len(loaded)}")
 
     pose_conv = runner.detect_pose_convention(loaded[0]["p"], loaded[0]["R"], is_metric_hint=is_metric, pts=loaded[0]["pts"])
     # Build global chain
@@ -74,9 +90,13 @@ def build_colored_merged_cloud(label: str, prim_dirs: list, is_metric: bool, sav
         tmp_p = Path(tmp)
         for k in range(len(loaded) - 1):
             a, b = loaded[k], loaded[k + 1]
-            t0 = max(float(a["t"][0]), float(b["t"][0])) + 0.5
-            t1 = min(float(a["t"][-1]), float(b["t"][-1])) - 0.5
-            if t1 - t0 < 2.0:
+            t_start = max(float(a["t"][0]), float(b["t"][0]))
+            t_end = min(float(a["t"][-1]), float(b["t"][-1]))
+            t_ov = t_end - t_start
+            margin = 0.5 if t_ov >= 3.0 else min(0.2, 0.1 * max(t_ov, 0.0))
+            t0 = t_start + margin
+            t1 = t_end - margin
+            if t1 - t0 < (2.0 if t_ov >= 3.0 else 0.3):
                 continue
             tq = np.linspace(t0, t1, max(20, int((t1 - t0) * 5)))
             pa_q, Ra_q = cardA.interpolate_traj(a["t"], a["p"], a["R"], tq)
@@ -107,6 +127,9 @@ def build_colored_merged_cloud(label: str, prim_dirs: list, is_metric: bool, sav
                 pxyz_zup = (R_zup @ pxyz_glob.T).T
                 xyz_all.append(pxyz_zup)
                 rgb_all.append(prgb)
+
+    if not xyz_all:
+        raise ValueError(f"{label}: no overlapping submap pairs produced colored PCDs")
 
     xyz_cat = np.concatenate(xyz_all, axis=0)
     rgb_cat = np.concatenate(rgb_all, axis=0)
