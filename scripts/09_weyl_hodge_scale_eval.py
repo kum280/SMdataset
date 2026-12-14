@@ -469,14 +469,15 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
                                riem_thr_deg: float = 2.0,
                                ghost_elev_thr: float = 6.0,
                                ghost_severe_thr: float = 15.0,
-                               dyn_thr: float = 1.0) -> dict:
+                               dyn_thr: float = 3.0) -> dict:
     """Official WeylTopo V2.2 3-Core-Axis Failure Diagnosis Taxonomy:
       Core 1 (Card B Local 3D)    : ghost_auc_pct / ghost_ratio_pct
       Core 2 (Card A Local Gauge) : k_weyl_curl_pct & k_riem_deg (early-warning)
       Core 3 (Card A Global Loop) : h_weyl_harm_pct
-      Dynamic Filter Report       : dynamic_blob_pct (excluded from failure!)
-    Calibrated 3-tier severity (OK / ELEVATED / SEVERE) so close-range jitter (~7-10%)
-    is reported as Moderate/Elevated rather than falsely triggering Severe_Collapse!
+      Compact Clutter/Dynamic Aux : dynamic_blob_pct (excluded from structural failure!)
+    Calibrated 3-tier severity (OK / ELEVATED / SEVERE). Compact 3D blobs (0.35-2.6m)
+    capture both pedestrians and static foreground clutter/occlusion, so dyn_thr=3.0%
+    prevents empty static warehouses (e.g., EuRoC at 1-2.6%) from false dynamic-scene labels.
     """
     b_val = float(ghost_auc_pct) if ghost_auc_pct is not None else float(ghost_ratio_pct)
     a_curl_high = (k_weyl_curl_pct >= curl_thr) or (k_riem_deg >= riem_thr_deg)
@@ -488,7 +489,7 @@ def classify_slam_failure_mode(k_weyl_curl_pct: float = 0.0,
     dyn_high = dynamic_blob_pct >= dyn_thr
 
     if (not a_high) and (not b_elev):
-        mode = "Healthy_Dynamic_Scene" if dyn_high else "Healthy"
+        mode = "Healthy_HighClutter" if dyn_high else "Healthy"
         severity = "OK"
     elif b_severe and a_high:
         mode = "Severe_Collapse"

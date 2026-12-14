@@ -109,7 +109,9 @@
 | Baseline Single MME / Thick | -0.360 / -0.227 | -0.246 / -0.138 | -0.295 / -0.217 | 41.7% / 52.8% |
 
 - **통합 44런 (11개 시퀀스 × 4 SLAM)**:
-  - **GT Scale Drift 상관 (무차원 → Simpson's Paradox 없음!)**: **`Card B Ghost` $\rho = +0.586$ ($p < 0.0001$)** · **`Card B FiltrationAUC` $\rho = +0.580$ ($p < 0.0001$)** · **`Card A $K_{\text{riem}}$` $\rho = +0.314$ ($p = 0.038$)** — 기존 5개 베이스라인은 전부 비유의(`-0.158 ~ +0.171`, $p > 0.26$)!
+  - **경로 정규화 `Rel-ATE (%L)` 상관 (2 m TUM + 100 m EuRoC 통합 시 Simpson's Paradox 제거)**: **`Card B FiltrationAUC` $\rho = +0.717$ ($p < 0.0001$)** · **`Card B Ghost` $\rho = +0.709$ ($p < 0.0001$)** · **`Card A $K_{\text{riem}}$` $\rho = +0.491$ ($p = 0.0007$)** — 반면 기존 5개 베이스라인은 전부 음수/무상관(`-0.391 ~ +0.021`)!
+  - **GT Scale Drift 상관 (무차원)**: **`Card B Ghost` $\rho = +0.586$ ($p < 0.0001$)** · **`Card B FiltrationAUC` $\rho = +0.580$ ($p < 0.0001$)** · **`Card A $K_{\text{riem}}$` $\rho = +0.314$ ($p = 0.038$)** — 기존 5개 베이스라인은 전부 비유의(`-0.158 ~ +0.171`, $p > 0.26$)!
+  - **2축 상호보완성**: 대규모 구조 공간(`EuRoC`, 50–130 m)에서는 **Card A (`Curl` $\rho_{\text{RelATE}} = +0.781$, `$K_{\text{riem}}$` $+0.749$, 순위 정확도 95.2%)** 가 압도적이며, 초근거리 책상 방(`TUM`, ~2 m)에서는 **Card B (`Ghost/FiltAUC` $+0.537$, $p = 0.007$)** 가 압도적 → 두 위상 축의 상호보완성을 입증!
   - **시퀀스 내 순위 정확도 ($|\Delta\text{ATE}| \ge 2\text{cm}$)**: `Card A Sim3Defect` **87.0% (40/46)** · `Card A K_riem` **84.8% (39/46)** · `Card B Ghost` **82.6% (38/46)** · `Card A Curl` **80.4% (37/46)** — 모든 기존 베이스라인(`50.0% ~ 63.0%`) 압도!
 
 ![Phase 3 Stratified 44-Run External True-GT](results/phase2_external_gt/phase3_stratified_euroc_vs_tum_44runs.png)
@@ -121,7 +123,7 @@
 | Scene | `FAST-LIVO2` (Ghost / FiltAUC) | `DROID-SLAM` | `MASt3R-SLAM` | `VGGT-SLAM 2.0` |
 | :--- | :---: | :---: | :---: | :---: |
 | `1116` (직선 복도) | **1.91% / 1.46%** (`Healthy`) | **3.94% / 3.06%** (`Healthy`) | 12.56% / 7.88% (`Moderate`) | 13.41% / 9.84% (`Moderate`) |
-| `Eohakdang_roof` (루프) | **1.90% / 1.42%** (`Healthy`) | **5.91% / 4.39%** (`Healthy`) | 19.05% / 14.69% (`Severe`) | 21.99% / 17.45% (`Severe`) |
+| `Eohakdang_roof` (루프) | **1.90% / 1.42%** (`Early_Smooth_Drift`, Card A $K_{\text{riem}}=2.80°$, max `15.6°`) | **5.91% / 4.39%** (`Healthy`) | 19.05% / 14.69% (`Severe`) | 21.99% / 17.45% (`Severe`) |
 
 > 상세 리포트: [`results/phase3_smdataset_4slam/smdataset_4slam_summary.md`](results/phase3_smdataset_4slam/smdataset_4slam_summary.md)
 
@@ -171,6 +173,30 @@ $$\Delta u(t) = \frac{\|\Delta p(t)\|}{D_{\text{med}}(t)} + \frac{\|\Delta \thet
 ![Auto-Slicing Criteria Comparison](results/phase4_auto_slicing/auto_slicing_comparison.png)
 
 > 상세 리포트: [`results/phase4_auto_slicing/auto_slicing_comparison.md`](results/phase4_auto_slicing/auto_slicing_comparison.md) · [`results/phase4_auto_slicing/ab_slicing_head2head.md`](results/phase4_auto_slicing/ab_slicing_head2head.md)
+
+---
+
+### 6. 실행 시간(Runtime) · VRAM 오버헤드 & ScaleMaster (ICRA 2026) 포지셔닝
+
+#### A. 실측 CPU 런타임 (GPU 불필요, [`results/phase3_runtime_overhead/runtime_overhead_summary.md`](results/phase3_runtime_overhead/runtime_overhead_summary.md))
+
+| Scene | SLAM | Submaps (Pairs) | Card A (Hodge) | Card B Total (Per Pair) | **Total WeylTopo CPU Audit** |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| TUM `fr1_room` | `DROID-Mono` | 4 (3) | **0.088 s** | 7.94 s (2.65 s/pair) | **8.03 s** |
+| EuRoC `MH_01_easy` | `DROID-Mono` | 17 (15) | **0.587 s** | 21.36 s (1.42 s/pair) | **21.95 s** |
+| SMdataset `1116` (57 m) | `FAST-LIVO2` / `MASt3R` | 4 (3) | **0.058 s** | 6.79–7.67 s | **6.85–7.72 s** |
+| SMdataset `roof` (115 m) | `FAST-LIVO2` | 6 (4) | **0.095 s** | 10.13 s (2.53 s/pair) | **10.22 s** |
+| SMdataset `seoul_1` (339 m) | `DROID-SLAM` | 10 (9) | **0.183 s** | 20.95 s (2.33 s/pair) | **21.13 s** |
+
+- **VRAM 이점**: 3D 파운데이션 SLAM(`MASt3R-SLAM`)은 12 GB GPU에서 대형 실내(`roof`, `seoul_1`) 단일 실행 시 OOM 또는 41.3% 조기 종료되지만, 서브맵 피복 실행 시 전 구간 100% 완주 가능.
+
+#### B. ScaleMaster (ICRA 2026) 및 기존 무참조 지표와의 역할 비교
+
+| 프레임워크 | GT 필요 여부 | 평가 대상 | 감지 가능한 오류 |
+| :--- | :---: | :--- | :--- |
+| **ScaleMaster (ICRA 2026)** | **GT 필요** (벤치마크 평가 시) | 3D 파운데이션 SLAM(`DROID`/`MASt3R`/`VGGT`)의 스케일 정확도 벤치마크 | GT 대비 절대/상대 스케일 오차 (오프라인 벤치마크 구축용) |
+| **기존 No-Ref (MME / MPV / Thick)** | **Zero-GT** | 단일 완성 점군의 국소 평면 분산·엔트로피 | 10–20 cm 이내 미세 블러만 감지 (`>25 cm` 점프·전역 스케일 드리프트에 맹목, 44런 `Rel-ATE` $\rho \le +0.02$) |
+| **WeylTopo (Ours)** | **Zero-GT · Zero-Fusion** | 단일 SLAM의 겹치는 서브맵 피복 (모든 모달리티: LiDAR/Visual/Foundation) | **전역 스케일·회전 드리프트(Card A)** + **3D 이중벽·이중바닥(Card B)** 동시 진단 + 동적/비평면 잔차 분리 (`Rel-ATE` $\rho = +0.717$, `EuRoC` $\rho = +0.781$) |
 
 ---
 

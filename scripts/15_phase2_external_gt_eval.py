@@ -379,10 +379,11 @@ def summarize_external_gt_correlations(runs: list) -> dict:
                             correct_2cm += 1
         pair_acc = (correct / total * 100.0) if total > 0 else float("nan")
         pair_acc_2cm = (correct_2cm / total_2cm * 100.0) if total_2cm > 0 else float("nan")
-        p_ate, p_scale = None, None
+        p_ate, p_ate_rel, p_scale = None, None, None
         try:
             from scipy.stats import spearmanr
             p_ate = float(spearmanr(gt_ate, vals).pvalue)
+            p_ate_rel = float(spearmanr(gt_ate_rel, vals).pvalue)
             p_scale = float(spearmanr(gt_scale, vals).pvalue)
         except Exception:
             pass
@@ -391,6 +392,8 @@ def summarize_external_gt_correlations(runs: list) -> dict:
             "p_vs_ate": round(p_ate, 5) if p_ate is not None and not math.isnan(p_ate) else None,
             "tau_vs_ate": round(p2base.kendall_tau_b(gt_ate, vals), 4),
             "rho_vs_ate_rel": round(p2base.spearman_rho(gt_ate_rel, vals), 4),
+            "p_vs_ate_rel": round(p_ate_rel, 5) if p_ate_rel is not None and not math.isnan(p_ate_rel) else None,
+            "tau_vs_ate_rel": round(p2base.kendall_tau_b(gt_ate_rel, vals), 4),
             "rho_vs_gt_scale": round(p2base.spearman_rho(gt_scale, vals), 4),
             "p_vs_gt_scale": round(p_scale, 5) if p_scale is not None and not math.isnan(p_scale) else None,
             "tau_vs_gt_scale": round(p2base.kendall_tau_b(gt_scale, vals), 4),
@@ -413,23 +416,28 @@ def _infer_benchmark_group(seq_name: str) -> str:
     return "Other"
 
 
-def _format_corr_table_md(title: str, stats: dict) -> list:
+def _format_corr_table_md(title: str, stats: dict, note: str = "") -> list:
     lines = [
         f"## {title}",
         "",
         f"Evaluated **{stats.get('valid_runs', 0)} runs** across **{stats.get('num_sequences', 0)} sequences**.",
+    ]
+    if note:
+        lines += ["", f"> {note}"]
+    lines += [
         "",
-        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs GT ATE ($p$) | Kendall $\\tau$ | Spearman $\\rho$ vs GT Scale ($p$) | Pairwise Acc (All / $|\\Delta\\text{ATE}|\\ge 2\\text{cm}$) |",
-        "| :--- | :---: | :---: | :---: | :---: |",
+        "| Metric (Zero-GT, Single-SLAM) | Spearman $\\rho$ vs Rel-ATE (%L) ($p$) | Spearman $\\rho$ vs GT ATE (m) ($p$) | Kendall $\\tau$ (ATE) | Spearman $\\rho$ vs GT Scale ($p$) | Pairwise Acc (All / $|\\Delta\\text{ATE}|\\ge 2\\text{cm}$) |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
     ]
     for name, m in (stats.get("metrics") or {}).items():
         bold = "**" if name.startswith("WeylTopo") else ""
         acc_all = f"{m['per_seq_pair_acc_pct']:.1f}% ({m['per_seq_pairs_correct']})" if m.get("per_seq_pair_acc_pct") is not None else "-"
         acc_2cm = f"{m['per_seq_pair_acc_2cm_pct']:.1f}% ({m['per_seq_pairs_2cm_correct']})" if m.get("per_seq_pair_acc_2cm_pct") is not None else "-"
+        p_r = f" ({m['p_vs_ate_rel']:.4f})" if m.get("p_vs_ate_rel") is not None else ""
         p_a = f" ({m['p_vs_ate']:.4f})" if m.get("p_vs_ate") is not None else ""
         p_s = f" ({m['p_vs_gt_scale']:.4f})" if m.get("p_vs_gt_scale") is not None else ""
         lines.append(
-            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate']:+.3f}{p_a}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
+            f"| {bold}{name}{bold} | {bold}{m['rho_vs_ate_rel']:+.3f}{p_r}{bold} | {bold}{m['rho_vs_ate']:+.3f}{p_a}{bold} | {bold}{m['tau_vs_ate']:+.3f}{bold} | "
             f"{bold}{m['rho_vs_gt_scale']:+.3f}{p_s}{bold} | {bold}{acc_all} / {acc_2cm}{bold} |"
         )
     lines.append("")
@@ -457,7 +465,12 @@ def write_external_gt_report(runs: list, stats: dict, out_dir: Path):
         "# Phase 2C / 3: True External Ground-Truth Validation (WeylTopo V2.2 vs Standard GT-Free Baselines)",
         "",
     ]
-    lines += _format_corr_table_md("1. Overall Combined External True-GT Rank Correlation", stats)
+    comb_note = (
+        "**Cross-Scale Normalization Note**: Because pooled runs span 2 m desktop rooms (`TUM`) and 50–130 m aerial halls (`EuRoC`), "
+        "raw metric `ATE (m)` suffers from **Simpson's paradox** across datasets. Path-normalized **`Rel-ATE (%L)`** and **stratified per-benchmark tables (§1B)** "
+        "provide scale-consistent evaluation."
+    ) if len(stratified) > 1 else ""
+    lines += _format_corr_table_md("1. Overall Combined External True-GT Rank Correlation", stats, note=comb_note)
     for gname, gstats in stratified.items():
         lines += _format_corr_table_md(f"1B. Stratified Benchmark: `{gname}`", gstats)
 

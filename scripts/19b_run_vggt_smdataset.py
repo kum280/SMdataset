@@ -132,23 +132,69 @@ def evaluate_4slam_comparison():
             print(f"  [{scene_name:14s} | {slam_lbl:13s}] Ghost={wt['ghost_sheet_pct']:5.2f}% FiltAUC={wt['ghost_filtration_auc_pct']:5.2f}% "
                   f"Curl={wt['K_weyl_curl_pct']:4.2f}% K_riem={wt['K_riem_deg']:4.2f}° Sim3Def={wt['sim3_defect_pct']:4.2f}% -> {wt['failure_mode']}", flush=True)
 
+    # Merge verified 3-component Card A Hodge results (with bridges & revisit loops) when available
+    # so closed-loop rotation collapse (e.g., Eohakdang_roof FAST-LIVO2 K_riem=2.80deg wrms / 15.6deg max)
+    # is never silently hidden as "Healthy" when F=0!
+    h3_path = REPO / "results/card_a_hodge_3comp/hodge_3comp_report.json"
+    h3_map = {}
+    if h3_path.exists():
+        h3_raw = json.loads(h3_path.read_text(encoding="utf-8"))
+        for rec in (h3_raw if isinstance(h3_raw, list) else h3_raw.values()):
+            h3_map[rec["label"]] = rec.get("hodge", {})
+
+    cardA = _load("cardA", _HERE / "09_weyl_hodge_scale_eval.py")
+    h3_key_lookup = {
+        ("1116", "FAST-LIVO2"): "1116_fastlivo2",
+        ("1116", "DROID-SLAM"): "1116_droid",
+        ("1116", "MASt3R-SLAM"): "1116_mast3r",
+        ("Eohakdang_roof", "FAST-LIVO2"): "roof_fastlivo2",
+        ("Eohakdang_roof", "DROID-SLAM"): "roof_droid",
+        ("Eohakdang_roof", "MASt3R-SLAM"): "roof_mast3r",
+    }
+
     OUT_RES.mkdir(parents=True, exist_ok=True)
-    (OUT_RES / "smdataset_4slam_report.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Phase 3 Bonus C4: SMdataset Real Corridor 4-SLAM Comparison (`FAST-LIVO2` vs `DROID` vs `MASt3R` vs `VGGT-SLAM 2.0`)",
         "",
-        "| Scene | SLAM | Ghost (%) | Filt AUC (%) | Gap (%z) | Curl (%) | $K_{\\text{riem}}$ (°) | Sim3Def (%) | Status |",
-        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
+        "> Card A columns (`Curl`, `Harm`, `K_riem`) incorporate the full 3-component bridge + revisit-loop Hodge audit (`results/card_a_hodge_3comp/`) where available (`—` indicates `F=0` no bridge run yet). Unified `Status` requires **both** Card A and Card B to pass.",
+        "",
+        "| Scene | SLAM | Ghost (%) | Filt AUC (%) | Gap (%z) | Curl (%) | $H_{\\text{weyl}}$ (%) | $K_{\\text{riem}}$ (°) | Sim3Def (%) | Unified Status |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
     ]
     for r in rows:
-        has_tri = r.get("num_bridges", 0) > 0 or r["K_weyl_curl_pct"] > 0 or r["K_riem_deg"] > 0
+        h3_k = h3_key_lookup.get((r["scene"], r["slam"]))
+        h3 = h3_map.get(h3_k, {}) if h3_k else {}
+        if h3:
+            r["K_weyl_curl_pct"] = float(h3.get("K_weyl_curl_pct", r["K_weyl_curl_pct"]))
+            r["H_weyl_harm_pct"] = float(h3.get("H_weyl_harm_pct", 0.0))
+            r["K_riem_deg"] = float(h3.get("K_riem_curl_wrms_deg", h3.get("K_riem_curl_rms_deg", r["K_riem_deg"])))
+            r["K_riem_max_deg"] = float(h3.get("K_riem_curl_max_deg", 0.0))
+            diag = cardA.classify_slam_failure_mode(
+                k_weyl_curl_pct=r["K_weyl_curl_pct"],
+                h_weyl_harm_pct=r["H_weyl_harm_pct"],
+                k_riem_deg=r["K_riem_deg"],
+                ghost_ratio_pct=r["ghost_sheet_pct"],
+                dynamic_blob_pct=r.get("dynamic_blob_pct", 0.0),
+                ghost_auc_pct=r["ghost_filtration_auc_pct"],
+            )
+            r["failure_mode"] = diag["failure_mode"]
+            r["severity"] = diag["severity"]
+            has_tri = True
+        else:
+            has_tri = r.get("num_bridges", 0) > 0 or r["K_weyl_curl_pct"] > 0 or r["K_riem_deg"] > 0
+            r["H_weyl_harm_pct"] = r.get("H_weyl_harm_pct", 0.0)
         curl_s = f"{r['K_weyl_curl_pct']:.2f}%" if has_tri else "—"
+        harm_s = f"{r['H_weyl_harm_pct']:.2f}%" if has_tri else "—"
         riem_s = f"{r['K_riem_deg']:.2f}°" if has_tri else "—"
+        if has_tri and r.get("K_riem_max_deg", 0.0) >= 5.0:
+            riem_s += f" (max {r['K_riem_max_deg']:.1f}°)"
+        status_s = f"`{r['failure_mode']}`" if has_tri else f"`{r['failure_mode']}` *(Card B only)*"
         lines.append(
             f"| `{r['scene']}` | `{r['slam']}` | **{r['ghost_sheet_pct']:.2f}%** | **{r['ghost_filtration_auc_pct']:.2f}%** | "
-            f"{r['ghost_gap_rel_pct_zmed']:.1f}% | {curl_s} | {riem_s} | "
-            f"{r['sim3_defect_pct']:.2f}% | `{r['failure_mode']}` |"
+            f"{r['ghost_gap_rel_pct_zmed']:.1f}% | {curl_s} | {harm_s} | {riem_s} | "
+            f"{r['sim3_defect_pct']:.2f}% | {status_s} |"
         )
+    (OUT_RES / "smdataset_4slam_report.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
     (OUT_RES / "smdataset_4slam_summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n" + "\n".join(lines))
 

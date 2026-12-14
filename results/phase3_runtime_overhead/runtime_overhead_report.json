@@ -1,0 +1,74 @@
+[
+  {
+    "scene": "TUM `fr1_room`",
+    "slam": "DROID-Mono",
+    "num_submaps": 4,
+    "num_pairs": 3,
+    "avg_pts_per_submap": 5871904,
+    "io_sec": 0.74,
+    "card_a_sec": 0.088,
+    "card_b_total_sec": 7.94,
+    "card_b_per_pair_sec": 2.65,
+    "total_eval_sec": 8.03
+  },
+  {
+    "scene": "EuRoC `MH_01_easy`",
+    "slam": "DROID-Mono",
+    "num_submaps": 17,
+    "num_pairs": 15,
+    "avg_pts_per_submap": 3294838,
+    "io_sec": 3.53,
+    "card_a_sec": 0.587,
+    "card_b_total_sec": 21.36,
+    "card_b_per_pair_sec": 1.42,
+    "total_eval_sec": 21.95
+  },
+  {
+    "scene": "SMdataset `1116` (57m)",
+    "slam": "FAST-LIVO2",
+    "num_submaps": 4,
+    "num_pairs": 3,
+    "avg_pts_per_submap": 515209,
+    "io_sec": 5.79,
+    "card_a_sec": 0.058,
+    "card_b_total_sec": 6.79,
+    "card_b_per_pair_sec": 2.26,
+    "total_eval_sec": 6.85
+  },
+  {
+    "scene": "SMdataset `1116` (57m)",
+    "slam": "MASt3R-SLAM",
+    "num_submaps": 4,
+    "num_pairs": 3,
+    "avg_pts_per_submap": 4233344,
+    "io_sec": 1.11,
+    "card_a_sec": 0.057,
+    "card_b_total_sec": 7.67,
+    "card_b_per_pair_sec": 2.56,
+    "total_eval_sec": 7.72
+  },
+  {
+    "scene": "SMdataset `roof` (115m)",
+    "slam": "FAST-LIVO2",
+    "num_submaps": 6,
+    "num_pairs": 4,
+    "avg_pts_per_submap": 606000,
+    "io_sec": 10.0,
+    "card_a_sec": 0.095,
+    "card_b_total_sec": 10.13,
+    "card_b_per_pair_sec": 2.53,
+    "total_eval_sec": 10.22
+  },
+  {
+    "scene": "SMdataset `seoul_1` (339m)",
+    "slam": "DROID-SLAM",
+    "num_submaps": 10,
+    "num_pairs": 9,
+    "avg_pts_per_submap": 1660740,
+    "io_sec": 0.9,
+    "card_a_sec": 0.183,
+    "card_b_total_sec": 20.95,
+    "card_b_per_pair_sec": 2.33,
+    "total_eval_sec": 21.13
+  }
+]
