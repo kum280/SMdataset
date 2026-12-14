@@ -149,6 +149,31 @@
 
 ---
 
+### 5. Phase 4 — Zero-GT 자동 서브맵 분할 기준 검증 (`M3`: 무차원 시야 변화량)
+
+기존의 고정 시간(`W`초) 분할은 짧은 시퀀스(30–45초), 긴 주행(10분+), 중간 정지 구간, 속도 차이(보행·드론·차량)에 취약합니다. 이를 해결하기 위해 SLAM 실행 전 원본 입력만으로 계산하는 **무차원 시야 변화량(Dimensionless Scene Turnover, `M3`)** 자동 분할 규칙을 수립·검증했습니다:
+
+$$\Delta u(t) = \frac{\|\Delta p(t)\|}{D_{\text{med}}(t)} + \frac{\|\Delta \theta(t)\|}{\text{FOV}} \;\approx\; \frac{\text{P75}(\|\mathbf{v}_{\text{flow}}\|)}{f \cdot \text{FOV}_{\text{diag}}} \quad [\text{FOV units}]$$
+
+- **물리 검증 (10개 완전 GT 시퀀스, EuRoC+TUM)**: SLAM 전 광학 흐름 누적량 `U_total` vs 실제 3D GT 변화량 `ψ_GT` → **Spearman $\rho = +0.988$ ($p < 0.0001$)**, Pearson $r = +0.958$ (단순 시간은 $\rho = +0.503$, 비유의).
+- **16-Run 실측 A/B 대결 (4개 대표 시퀀스 × 4 SLAM, 기존 시간 분할 vs `M3` 자동 분할)**:
+
+| Metric | 기존 (시간 분할) $\rho_{\text{Scale}}$ | **`M3` (시야 변화량) $\rho_{\text{Scale}}$** | `EuRoC` $\rho_{\text{ATE}}$ (기존 → **`M3`**) | 기존↔`M3` 안정성 $\rho$ |
+| :--- | :---: | :---: | :---: | :---: |
+| **Card B Ghost (%)** | +0.568 (0.022) | **+0.662 (0.005)** | +0.850 → +0.731 | **+0.841** |
+| **Card B FiltAUC (%)** | +0.541 (0.030) | **+0.553 (0.026)** | +0.802 → +0.707 | **+0.932** |
+| **Card A Curl (%)** | +0.824 (0.000) | **+0.832 (0.000)** | +0.515 → **+0.802** | **+0.903** |
+| **Card A $K_{\text{riem}}$ (°)** | +0.400 (0.125) | **+0.588 (0.017)** | +0.659 → **+0.898** (PairAcc **100%**) | **+0.871** |
+| **Card A Sim3Defect (%)** | +0.609 (0.012) | **+0.744 (0.001)** | +0.419 → **+0.467** | **+0.938** |
+
+- 통합 16런 `GT Scale Drift` 상관에서 **`M3`가 5전 5승**을 기록했고, 기존 방식과의 점수 일관성도 $\rho = 0.84 \sim 0.94$로 매우 높았습니다. 권장 최종 공식: $U_{\text{win}} = \mathrm{clip}(U_{\text{total}}/3,\; 3.0,\; 8.0)\;\text{FOV}$, $U_{\text{stride}} = U_{\text{win}}/3$ (+ 최소 창 길이 `min_dur = 18s`, `min_frames = 40`, $U_{\text{total}} < 3.5$ 시 `TOO_SHORT` 자동 판정).
+
+![Auto-Slicing Criteria Comparison](results/phase4_auto_slicing/auto_slicing_comparison.png)
+
+> 상세 리포트: [`results/phase4_auto_slicing/auto_slicing_comparison.md`](results/phase4_auto_slicing/auto_slicing_comparison.md) · [`results/phase4_auto_slicing/ab_slicing_head2head.md`](results/phase4_auto_slicing/ab_slicing_head2head.md)
+
+---
+
 ## 빠른 실행 (Self-Tests & Phase 2)
 
 ```bash
@@ -195,6 +220,8 @@ SMdataset/
 │   ├── 18b_run_euroc_mast3r.py                # Phase 3 Task A: EuRoC MAV MASt3R-SLAM 배치 실행기
 │   ├── 19_run_vggt_slam_submaps.py            # Phase 3 Task C: VGGT-SLAM 2.0 서브맵 어댑터 (EuRoC/TUM)
 │   ├── 19b_run_vggt_smdataset.py              # Phase 3 Bonus C4: SMdataset 4-SLAM 비교 실행기
+│   ├── 20_test_auto_slicing_criteria.py       # Phase 4: Zero-GT 자동 서브맵 분할 기준 3종 비교 (14 시퀀스)
+│   ├── 21_ab_slicing_full_eval.py             # Phase 4: 기존(시간) vs M3(시야 변화량) 16-Run 실측 A/B 대결
 │   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
 ├── results/
 │   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과 (V2.2)
@@ -204,7 +231,8 @@ SMdataset/
 │   ├── phase2_baselines_sensitivity/          # Phase 2A/2B 비교표 및 스트레스 테스트 그래프
 │   ├── phase2_external_gt/                    # Phase 3 44개 런 (EuRoC 20 + TUM 24, 4 SLAMs) True-GT 결과
 │   ├── phase2_lio_ablation/                   # Phase 2 P2-4 LIVO vs LIO-only 센서 Ablation 결과
-│   └── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
+│   ├── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
+│   └── phase4_auto_slicing/                   # Phase 4 M3 무차원 시야 변화량 자동 분할 검증 및 16-Run A/B 결과
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
