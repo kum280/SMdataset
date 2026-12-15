@@ -205,6 +205,21 @@
 | **기존 No-Ref (MME / MPV / Thick)** | **Zero-GT** | 단일 완성 점군의 국소 평면 분산·엔트로피 | 10–20 cm 이내 미세 블러만 감지 (`>25 cm` 점프·전역 스케일 드리프트에 맹목, 44런 `Rel-ATE` $\rho \le +0.02$) |
 | **WeylTopo (Ours)** | **Zero-GT · Zero-Fusion** | 단일 SLAM의 겹치는 서브맵 피복 (모든 모달리티: LiDAR/Visual/Foundation) | **전역 스케일·회전 드리프트(Card A)** + **3D 이중벽·이중바닥(Card B)** 동시 진단 + 동적/비평면 잔차 분리 (`Rel-ATE` $\rho = +0.717$, `EuRoC` $\rho = +0.781$) |
 
+#### C. SMdataset 실데이터 M4 위상 앵커 4-SLAM 대결 (`Eohakdang1116` · `Eohakdang_roof`, 8런)
+
+| Scene | SLAM | Submaps | Ghost (%) | Filt AUC (%) | Card A Curl (%) | $K_{\text{riem}}$ (°) | Sim3Def (%) | Status |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `Eohakdang1116` | `FAST-LIVO2` | 7 | **1.68%** | **1.31%** | 0.49% | **0.04°** | 0.98% | `Healthy` |
+| `Eohakdang1116` | `DROID-SLAM` | 7 | **2.44%** | **1.72%** | **0.07%** | 0.43° | 0.64% | `Healthy` |
+| `Eohakdang1116` | `VGGT-SLAM 2.0` | 7 | 9.07% | 6.74% | 1.44% | 0.33° | 1.78% | `Moderate_Structural_Drift` |
+| `Eohakdang1116` | `MASt3R-SLAM` | 7 | 15.31% | 13.56% | 1.14% | 1.70° | 2.51% | `Severe_Structural_Tear` |
+| `Eohakdang_roof` | `DROID-SLAM` | 8 | **1.92%** | **1.42%** | **0.12%** | **0.40°** | **0.52%** | `Healthy` |
+| `Eohakdang_roof` | `FAST-LIVO2` | 8 | **4.97%** | **4.26%** | 0.51% | 1.91° | 1.62% | `Healthy` |
+| `Eohakdang_roof` | `MASt3R-SLAM` | 8 | 12.86% | 9.99% | 0.81% | 0.89° | 1.44% | `Moderate_Structural_Drift` |
+| `Eohakdang_roof` | `VGGT-SLAM 2.0` | 8 | 14.96% | 12.10% | 0.66% | 0.94° | 3.27% | `Moderate_Structural_Drift` |
+
+> 상세 리포트: [`results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md`](results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md)
+
 ---
 
 ## 빠른 실행 (Self-Tests & Phase 2)
@@ -258,6 +273,7 @@ SMdataset/
 │   ├── 22_benchmark_runtime_and_overhead.py   # Phase 3: 실측 CPU 런타임 벤치마크
 │   ├── 22_run_full_m3_44runs_and_pcds.py      # Phase 4: M3(광류 FOV) 전체 44런 + 44 PCD 배치 실행기
 │   ├── 23_run_full_m4_topo_anchor_44runs.py   # Phase 4: M4(순수 원시 측정 위상 앵커) 전체 44런 + 44 PCD + 3자 비교기
+│   ├── 24_run_m4_smdataset_4slam.py           # Phase 4: SMdataset 실데이터(1116/roof) M4 4-SLAM 실행 및 PCD 추출기
 │   └── run_card_ab_linux.py                   # SMdataset Card A/B 일괄 실행기
 ├── results/
 │   ├── card_a_hodge_3comp/                    # Card A 3-Component Hodge 12개 시퀀스 결과 (V2.2)
@@ -271,7 +287,8 @@ SMdataset/
 │   ├── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
 │   ├── phase4_auto_slicing/                   # Phase 4 자동 분할 물리 검증 및 16-Run A/B 결과
 │   ├── phase4_m3_44runs/                      # Phase 4 M3(광류 FOV) 전체 44런 결과 및 Legacy vs M3 비교표
-│   └── phase4_m4_topo_44runs/                 # Phase 4 M4(원시 위상 앵커) 전체 44런 결과 및 3자 비교표
+│   ├── phase4_m4_topo_44runs/                 # Phase 4 M4(원시 위상 앵커) 전체 44런 결과 및 3자 비교표
+│   └── phase4_m4_smdataset_4slam/             # Phase 4 SMdataset(1116/roof) M4 4-SLAM 결과 (8런)
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
