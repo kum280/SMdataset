@@ -1,0 +1,38 @@
+{
+  "vggt_mono": {
+    "slam": "VGGT-SLAM 2.0",
+    "n_submaps": 5,
+    "ghost_pct": 20.08,
+    "filt_auc_pct": 18.05,
+    "transient_dyn_pct": 0.75,
+    "curl_pct": 2.9,
+    "k_riem_deg": 0.82,
+    "sim3_defect_pct": 13.19,
+    "composite": 22.8,
+    "status": "Severe_Collapse"
+  },
+  "mast3r_mono": {
+    "slam": "MASt3R-SLAM",
+    "n_submaps": 5,
+    "ghost_pct": 4.78,
+    "filt_auc_pct": 4.21,
+    "transient_dyn_pct": 0.73,
+    "curl_pct": 2.29,
+    "k_riem_deg": 0.64,
+    "sim3_defect_pct": 7.52,
+    "composite": 7.23,
+    "status": "Early_Smooth_Drift"
+  },
+  "droid_mono": {
+    "slam": "DROID-SLAM (Mono)",
+    "n_submaps": 5,
+    "ghost_pct": 5.58,
+    "filt_auc_pct": 5.03,
+    "transient_dyn_pct": 0.77,
+    "curl_pct": 0.72,
+    "k_riem_deg": 0.35,
+    "sim3_defect_pct": 1.3,
+    "composite": 5.72,
+    "status": "Healthy"
+  }
+}
