@@ -205,7 +205,7 @@
 | **기존 No-Ref (MME / MPV / Thick)** | **Zero-GT** | 단일 완성 점군의 국소 평면 분산·엔트로피 | 10–20 cm 이내 미세 블러만 감지 (`>25 cm` 점프·전역 스케일 드리프트에 맹목, 44런 `Rel-ATE` $\rho \le +0.02$) |
 | **WeylTopo (Ours)** | **Zero-GT · Zero-Fusion** | 단일 SLAM의 겹치는 서브맵 피복 (모든 모달리티: LiDAR/Visual/Foundation) | **전역 스케일·회전 드리프트(Card A)** + **3D 이중벽·이중바닥(Card B)** 동시 진단 + 동적/비평면 잔차 분리 (`Rel-ATE` $\rho = +0.717$, `EuRoC` $\rho = +0.781$) |
 
-#### C. SMdataset 실데이터 M4 위상 앵커 4-SLAM 대결 (`Eohakdang1116` · `Eohakdang_roof`, 8런)
+#### C. SMdataset 실데이터 M4 위상 앵커 4-SLAM 대결 (`1116` · `roof` + 블라인드 테스트 `어학당 계단` · `310D`, 16런)
 
 | Scene | SLAM | Submaps | Ghost (%) | Filt AUC (%) | Card A Curl (%) | $K_{\text{riem}}$ (°) | Sim3Def (%) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -217,6 +217,14 @@
 | `Eohakdang_roof` | `FAST-LIVO2` | 8 | **4.97%** | **4.26%** | 0.51% | 1.91° | 1.62% | `Healthy` |
 | `Eohakdang_roof` | `MASt3R-SLAM` | 8 | 12.86% | 9.99% | 0.81% | 0.89° | 1.44% | `Moderate_Structural_Drift` |
 | `Eohakdang_roof` | `VGGT-SLAM 2.0` | 8 | 14.96% | 12.10% | 0.66% | 0.94° | 3.27% | `Moderate_Structural_Drift` |
+| `Eohakdang_stairs` *(3D 계단)* | `DROID-SLAM` | 5 | **9.29%** | **9.10%** | **0.78%** | **0.34°** | **15.86%** | `Moderate_Structural_Drift` |
+| `Eohakdang_stairs` *(3D 계단)* | `VGGT-SLAM 2.0` | 5 | 11.15% | 10.46% | 3.19% | 4.22° | 21.30% | `Moderate_Combined_Drift` |
+| `Eohakdang_stairs` *(3D 계단)* | `MASt3R-SLAM` | 5 | 26.95% | 26.58% | 14.03% | 7.20° | 59.71% | `Severe_Collapse` |
+| `Eohakdang_stairs` *(3D 계단)* | `FAST-LIVO2` *(635m 발산)* | 5 | 41.17% | 40.74% | 0.00% | 0.00° | **84.72%** | `Severe_Structural_Tear` |
+| `Room_310D` *(미공개 블라인드)* | `DROID-SLAM` | 8 | **7.09%** | **6.23%** | **0.14%** | **0.41°** | **1.88%** | `Moderate_Structural_Drift` |
+| `Room_310D` *(미공개 블라인드)* | `VGGT-SLAM 2.0` | 8 | 8.76% | 7.29% | 0.87% | 0.73° | 2.49% | `Moderate_Structural_Drift` |
+| `Room_310D` *(미공개 블라인드)* | `MASt3R-SLAM` | 8 | 9.37% | 8.01% | 1.08% | 1.54° | 8.62% | `Moderate_Structural_Drift` |
+| `Room_310D` *(미공개 블라인드)* | `FAST-LIVO2` *(4km 발산)* | 8 | 34.86% | 33.82% | 0.00% | 0.00° | **92.54%** | `Severe_Structural_Tear` |
 
 > 상세 리포트: [`results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md`](results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md)
 

@@ -57,6 +57,14 @@ SCENES = {
         "ros2_dir": Path("/home/jiji/Desktop/SMdataset/1116/어학당 루프"),
         "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
     },
+    "Eohakdang_stairs": {
+        "ros2_dir": Path("/home/jiji/Desktop/SMdataset/1116/어학당 계단"),
+        "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
+    },
+    "Room_310D": {
+        "ros2_dir": Path("/home/jiji/Desktop/SMdataset/1116/310D"),
+        "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
+    },
     "ch_5th": {
         "ros2_dir": Path("/home/jiji/Desktop/livox_db3/ch_5th"),
         "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
@@ -391,7 +399,23 @@ def evaluate_and_export(scenes_list: List[str]):
             except Exception as e:
                 print(f"    [WARN PCD] {scene}/{sname}: {e}", flush=True)
 
-    (OUT_DIR / "m4_smdataset_4slam_report.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    rep_json = OUT_DIR / "m4_smdataset_4slam_report.json"
+    merged_map = {}
+    if rep_json.exists():
+        for r in json.loads(rep_json.read_text(encoding="utf-8")):
+            merged_map[(r["scene"], r["slam"])] = r
+    for r in rows:
+        merged_map[(r["scene"], r["slam"])] = r
+    scene_order = ["Eohakdang1116", "Eohakdang_roof", "Eohakdang_stairs", "Room_310D", "ch_5th"]
+    slam_order = ["FAST-LIVO2", "DROID-SLAM", "MASt3R-SLAM", "VGGT-SLAM 2.0"]
+    all_rows = sorted(
+        merged_map.values(),
+        key=lambda x: (
+            scene_order.index(x["scene"]) if x["scene"] in scene_order else 99,
+            slam_order.index(x["slam"]) if x["slam"] in slam_order else 99,
+        ),
+    )
+    rep_json.write_text(json.dumps(all_rows, indent=2), encoding="utf-8")
 
     leg_p = Path("/home/jiji/SMdataset/results/phase3_smdataset_4slam/smdataset_4slam_report.json")
     leg_map = {}
@@ -402,12 +426,12 @@ def evaluate_and_export(scenes_list: List[str]):
     md = [
         "# Phase 4: SMdataset Real-World 4-SLAM Evaluation under M4 (Raw-Measurement Topo Anchor)",
         "",
-        "Zero-GT, Single-SLAM independent evaluation across **4 heterogeneous SLAMs** (`FAST-LIVO2`, `DROID-SLAM`, `MASt3R-SLAM`, `VGGT-SLAM 2.0`) on `Eohakdang1116` (corridor), `Eohakdang_roof` (closed loop), and `ch_5th` (indoor hallway) using the exact same M4 Good-Cover submap slicing rule.",
+        "Zero-GT, Single-SLAM independent evaluation across **4 heterogeneous SLAMs** (`FAST-LIVO2`, `DROID-SLAM`, `MASt3R-SLAM`, `VGGT-SLAM 2.0`) on `Eohakdang1116` (corridor), `Eohakdang_roof` (closed loop), `Eohakdang_stairs` (3D vertical staircase), and `Room_310D` (unseen blind test) using the exact same M4 Good-Cover submap slicing rule.",
         "",
         "| Scene | SLAM | Submaps | Card B Ghost (%) *(Leg→M4)* | Filt AUC (%) | Card A Curl (%) | $K_{\\text{riem}}$ (°) | Sim3Def (%) | Status |",
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |",
     ]
-    for r in rows:
+    for r in all_rows:
         lg = leg_map.get((r["scene"], r["slam"]))
         gh_str = f"{lg['ghost_sheet_pct']:.2f}% → **{r['ghost_sheet_pct']:.2f}%**" if lg else f"**{r['ghost_sheet_pct']:.2f}%**"
         md.append(
