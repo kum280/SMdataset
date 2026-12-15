@@ -69,6 +69,14 @@ SCENES = {
         "ros2_dir": Path("/home/jiji/Desktop/livox_db3/ch_5th"),
         "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
     },
+    "Library_basement_5Hz": {
+        "ros2_dir": Path("/home/jiji/Desktop/SMdataset/data_2611/도서관지하_gain20_20000_3"),
+        "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
+    },
+    "Logging_261117": {
+        "ros2_dir": Path("/home/jiji/Desktop/livox_db3/Logging_261117_161750"),
+        "livo_cfg": "/workspace/SMdataset/config/smhandheld.yaml",
+    },
 }
 
 
@@ -406,7 +414,7 @@ def evaluate_and_export(scenes_list: List[str]):
             merged_map[(r["scene"], r["slam"])] = r
     for r in rows:
         merged_map[(r["scene"], r["slam"])] = r
-    scene_order = ["Eohakdang1116", "Eohakdang_roof", "Eohakdang_stairs", "Room_310D", "ch_5th"]
+    scene_order = ["Eohakdang1116", "Eohakdang_roof", "Eohakdang_stairs", "Room_310D", "Library_basement_5Hz", "Logging_261117", "ch_5th"]
     slam_order = ["FAST-LIVO2", "DROID-SLAM", "MASt3R-SLAM", "VGGT-SLAM 2.0"]
     all_rows = sorted(
         merged_map.values(),

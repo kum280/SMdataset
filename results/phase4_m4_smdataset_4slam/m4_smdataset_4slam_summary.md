@@ -20,3 +20,11 @@ Zero-GT, Single-SLAM independent evaluation across **4 heterogeneous SLAMs** (`F
 | `Room_310D` | `DROID-SLAM` | 8 | **7.09%** | **6.23%** | 0.14% | 0.41° | 1.88% | `Moderate_Structural_Drift` |
 | `Room_310D` | `MASt3R-SLAM` | 8 | **9.37%** | **8.01%** | 1.08% | 1.54° | 8.62% | `Moderate_Structural_Drift` |
 | `Room_310D` | `VGGT-SLAM 2.0` | 8 | **8.76%** | **7.29%** | 0.87% | 0.73° | 2.49% | `Moderate_Structural_Drift` |
+| `Library_basement_5Hz` | `FAST-LIVO2` | 4 | **12.19%** | **10.93%** | 16.07% | 9.24° | 37.67% | `Severe_Collapse` |
+| `Library_basement_5Hz` | `DROID-SLAM` | 4 | **7.34%** | **6.99%** | 0.59% | 0.49° | 0.76% | `Moderate_Structural_Drift` |
+| `Library_basement_5Hz` | `MASt3R-SLAM` | 4 | **10.02%** | **9.08%** | 64.33% | 2.33° | 8.61% | `Severe_Collapse` |
+| `Library_basement_5Hz` | `VGGT-SLAM 2.0` | 4 | **15.78%** | **13.27%** | 2.06% | 1.63° | 3.69% | `Severe_Collapse` |
+| `Logging_261117` | `FAST-LIVO2` | 7 | **10.64%** | **9.40%** | 0.26% | 0.33° | 1.40% | `Moderate_Structural_Drift` |
+| `Logging_261117` | `DROID-SLAM` | 7 | **7.90%** | **7.05%** | 0.72% | 0.19° | 8.82% | `Moderate_Structural_Drift` |
+| `Logging_261117` | `MASt3R-SLAM` | 7 | **8.81%** | **7.12%** | 0.34% | 0.73° | 1.06% | `Moderate_Structural_Drift` |
+| `Logging_261117` | `VGGT-SLAM 2.0` | 7 | **18.16%** | **16.71%** | 11.41% | 0.92° | 7.49% | `Severe_Collapse` |
