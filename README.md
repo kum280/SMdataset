@@ -228,6 +228,22 @@
 
 > 상세 리포트: [`results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md`](results/phase4_m4_smdataset_4slam/m4_smdataset_4slam_summary.md)
 
+#### D. 실전 보너스 데모 — 무캘리브레이션 생 아이폰 영상 (`IMG_6679.MOV`, 65.3초 ㄱ자 복도 · Zero-GT)
+
+LiDAR·IMU·카메라 캘리브레이션·GT가 전혀 없는 일반 아이폰 세로 영상(`720×1280`, `65.3s`)에 **`M4` 자동 분할(5서브맵, 경계 `AnchorScore 0.585 → 0.634`) + 3종 단안 SLAM + WeylTopo Zero-GT 진단**을 적용했습니다:
+
+| Zero-GT 순위 | SLAM | `Structural Ghost (%)` ↓ | `FiltAUC (%)` ↓ | `Card A Curl (%)` ↓ | `K_riem (°)` ↓ | `Sim3Def (%)` ↓ | **Composite ↓** | 판정 |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1위** | **DROID-SLAM (Mono)** | 5.58% | 5.03% | **0.72%** | **0.35°** | **1.30%** | **5.72** | `Healthy` |
+| **2위** | **MASt3R-SLAM** | **4.78%** | **4.21%** | 2.29% | 0.64° | 7.52% | **7.23** | `Early_Smooth_Drift` |
+| **3위** | **VGGT-SLAM 2.0** | **20.08%** | **18.05%** | **2.90%** | **0.82°** | **13.19%** | **22.80** | `Severe_Collapse` |
+
+- 육안 대조 결과와 100% 일치: **`DROID`**는 90° 직각 코너 유지, **`MASt3R`**는 벽은 매끈하지만 코너가 예각으로 꺾이는 드리프트(`Card A` 적발), **`VGGT`**는 코너 이후 이중벽 붕괴(`Card B 20.08%` 적발).
+
+![iPhone IMG_6679 Zero-GT WeylTopo M4 Demo](results/phase4_iphone_demo/IMG6679_WeylTopo_3SLAM_Comparison.png)
+
+> 상세 리포트: [`results/phase4_iphone_demo/IMG6679_WeylTopo_Summary.md`](results/phase4_iphone_demo/IMG6679_WeylTopo_Summary.md)
+
 ---
 
 ## 빠른 실행 (Self-Tests & Phase 2)
@@ -294,9 +310,10 @@ SMdataset/
 │   ├── phase3_runtime_overhead/               # Phase 3 CPU 런타임 실측 결과
 │   ├── phase3_smdataset_4slam/                # Phase 3 Bonus C4 SMdataset 4-SLAM 비교 결과
 │   ├── phase4_auto_slicing/                   # Phase 4 자동 분할 물리 검증 및 16-Run A/B 결과
+│   ├── phase4_iphone_demo/                    # 실전 보너스: 무캘리브레이션 생 아이폰 영상(IMG_6679) Zero-GT M4 데모
 │   ├── phase4_m3_44runs/                      # Phase 4 M3(광류 FOV) 전체 44런 결과 및 Legacy vs M3 비교표
 │   ├── phase4_m4_topo_44runs/                 # Phase 4 M4(원시 위상 앵커) 전체 44런 결과 및 3자 비교표
-│   └── phase4_m4_smdataset_4slam/             # Phase 4 SMdataset(1116/roof) M4 4-SLAM 결과 (8런)
+│   └── phase4_m4_smdataset_4slam/             # Phase 4 SMdataset(1116/roof/stairs/310D) M4 4-SLAM 결과 (16런)
 └── archive/
     ├── legacy_v1_fusion/                      # 초기 V1–V4 서브맵 융합 보정 실험 아카이브
     └── legacy_docs/                           # 완료된 Phase 1 실행 지시서 아카이브
